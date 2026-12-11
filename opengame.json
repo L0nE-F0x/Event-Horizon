@@ -1,0 +1,16 @@
+{
+  "$schema": "https://opengame.io/schema/opengame.json",
+  "title": "Event Horizon",
+  "tagline": "auto",
+  "description": "auto",
+  "genre": "auto",
+  "kind": "game",
+  "build": {
+    "command": "node tools/package.mjs",
+    "output": "dist"
+  },
+  "controls": "auto",
+  "players": {
+    "mode": "single"
+  }
+}

@@ -5,6 +5,7 @@
 // ============================================================
 import { SETTLEMENTS, CAMPS } from '../world/WorldBlueprint.js';
 import { ECHO_ARCHIVE } from './LoreData.js';
+import { SHARD_GOAL } from '../config/constants.js';
 
 export function buildNPCsByMap(maps, state, audio, helpers) {
     const comp = SETTLEMENTS.COMPOUND;
@@ -25,6 +26,20 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                 'The Singularity Awaits',
                 'nodeZero',
             );
+        }
+        // The main story always takes the compass once the Core is delivered
+        state.pinnedQuestId = 'singularityPath';
+    };
+
+    // Forest Patrol: drones destroyed before Vance hands out the contract still count
+    const cnDroneDown = () => {
+        const k = state.incFlag('cn_drones_killed', 1);
+        state.addXP(60); state.addScrap(35);
+        if (k >= 2) {
+            state.setFlag('cn_patrol_cleared', true);
+            if (state.quests.cnPatrol?.status === 'active') {
+                state.updateQuest('cnPatrol', 'active', 'Forest road cleared! Return to Captain Vance in Central Node Barracks.', 'Forest Patrol', 'cnBarracks');
+            }
         }
     };
 
@@ -184,7 +199,21 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                             },
                         });
                     }
-                    if (!state.quests.droneHunt) {
+                    if (!state.quests.droneHunt && state.getFlag('drone_forest_1_dead')) {
+                        // Player already destroyed the drone before taking the contract
+                        opts.push({
+                            text: 'That corrupted drone in the woods? Already scrapped it.',
+                            effect: () => {
+                                state.updateQuest('droneHunt', 'completed', 'Corrupted Drone destroyed before the contract was even posted.', 'Pest Control', 'cantina');
+                                state.setFlag('jax_drone_paid', true);
+                                state.addScrap(75);
+                                state.adjustRep('resistance', 20);
+                                state.addXP(120);
+                                audio.play('item_pickup');
+                                return 'JAX: "Ha! Saw the scorch marks on the treeline. Work done is work done — 75 Scrap, paid in full." (+75 Scrap)';
+                            },
+                        });
+                    } else if (!state.quests.droneHunt) {
                         opts.push({
                             text: 'Accept contract: Hunt the Corrupted Drone in the woods.',
                             effect: () => {
@@ -341,10 +370,10 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                             effect: () => { helpers.defeatNPCById('drone_forest_1'); return 'ROOK: *BLAM! BLAM!* "Target neutralized. Salvaged 50 Scrap from the chassis."'; },
                         });
                     }
-                    if (state.stats.hacking >= 1) {
+                    if (state.stats.hacking >= 2) {
                         opts.push({
-                            text: '[Hacking 1] Override its targeting core and shut it down.',
-                            effect: () => { helpers.defeatNPCById('drone_forest_1'); return 'DRONE: *OVERRIDE ACCEPTED... POWERING DOWN.* You strip 50 Scrap and its tracking core.'; },
+                            text: '[Hacking 2] Override its targeting core and shut it down.',
+                            effect: () => { helpers.defeatNPCById('drone_forest_1'); return 'DRONE: *OVERRIDE ACCEPTED... POWERING DOWN.* You strip 50 Scrap from its cooling chassis.'; },
                         });
                     }
                     opts.push({ text: 'Engage in real-time combat! (Close dialogue)', effect: () => null });
@@ -356,27 +385,13 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
             {
                 id: 'cn_drone_1', name: 'FOREST DRONE ALPHA', x: 118, y: 80, enemyType: 'drone', portrait: 'drone',
                 isHostile: true, maxHp: 60, hp: 60, attackDamage: 12, speed: 2.2, range: 5.5,
-                onDefeat: () => {
-                    const k = state.incFlag('cn_drones_killed', 1);
-                    state.addXP(60); state.addScrap(35);
-                    if (k >= 2 && state.quests.cnPatrol?.status === 'active') {
-                        state.setFlag('cn_patrol_cleared', true);
-                        state.updateQuest('cnPatrol', 'active', 'Forest road cleared! Return to Captain Vance in Central Node Barracks.', 'Forest Patrol', 'cnBarracks');
-                    }
-                },
+                onDefeat: () => cnDroneDown(),
                 text: () => ['*PERIMETER INTRUSION DETECTED*'],
             },
             {
                 id: 'cn_drone_2', name: 'FOREST DRONE BETA', x: 120, y: 83, enemyType: 'drone', portrait: 'drone',
                 isHostile: true, maxHp: 60, hp: 60, attackDamage: 12, speed: 2.2, range: 5.5,
-                onDefeat: () => {
-                    const k = state.incFlag('cn_drones_killed', 1);
-                    state.addXP(60); state.addScrap(35);
-                    if (k >= 2 && state.quests.cnPatrol?.status === 'active') {
-                        state.setFlag('cn_patrol_cleared', true);
-                        state.updateQuest('cnPatrol', 'active', 'Forest road cleared! Return to Captain Vance in Central Node Barracks.', 'Forest Patrol', 'cnBarracks');
-                    }
-                },
+                onDefeat: () => cnDroneDown(),
                 text: () => ['*ENGAGING HOSTILE BIO-SIGNATURE*'],
             },
 
@@ -483,9 +498,9 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                 choices: () => {
                     if (state.getFlag('haven_repaired')) return null;
                     const opts = [];
-                    if (state.stats.strength >= 2 && state.stats.survival >= 1) {
+                    if (state.stats.strength >= 2) {
                         opts.push({
-                            text: '[Strength 2 + Survival 1] Repair the intake manifold.',
+                            text: '[Strength 2] Repair the intake manifold.',
                             effect: () => {
                                 state.setFlag('haven_repaired', true);
                                 state.addXP(240); state.addScrap(65);
@@ -692,7 +707,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                 questCheck: () => !state.getFlag('anomaly_sample'),
                 text: () => {
                     if (state.getFlag('anomaly_sample')) return ['Your resonance readings are rewriting every model we had. The anomaly isn’t random — it’s alive.'];
-                    return ['The violet zones are an architectural immune response from a planetary AI.', `If you collect at least 3 Singularity Shards, let me scan their resonance. (Currently: ${state.collectibles.shards.length}/3)`];
+                    return ['The violet zones are an architectural immune response from a planetary AI.', `If you collect at least 3 Singularity Shards, let me scan their resonance. (Currently: ${state.getShardCount()}/3)`];
                 },
                 choices: () => {
                     if (state.getFlag('anomaly_sample')) return null;
@@ -700,7 +715,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                     if (!state.quests.anomalySample) {
                         opts.push({ text: 'Accept research task: Gather 3 Singularity Shards for a scan.', effect: () => { state.updateQuest('anomalySample', 'active', 'Collect 3 Singularity Shards and let Dr. Chen scan them at Spire Command.', 'Living Code', 'spireComLab'); return 'DR. CHEN: "100 Scrap upon delivery — and you keep the Shards."'; } });
                     }
-                    if (state.collectibles.shards.length >= 3) {
+                    if (state.getShardCount() >= 3) {
                         opts.push({
                             text: 'Let Dr. Chen scan your 3+ Singularity Shards.',
                             effect: () => {
@@ -721,14 +736,14 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
         echoDriftSanctum: [
             {
                 id: 'weaver', name: 'THE WEAVER', x: 5, y: 3, spriteSheet: 'sprite_glitch', portrait: 'weaver',
-                questCheck: () => !state.getFlag('echo_truth') && state.collectibles.shards.length >= 6,
+                questCheck: () => !state.getFlag('echo_truth') && state.getShardCount() >= 6,
                 text: () => {
                     if (state.getFlag('echo_truth')) return ['You hear the planet’s frequency now. Carry all twelve memories to Node Zero when the hour strikes.'];
-                    if (state.collectibles.shards.length >= 6) return ['Six Shards hum in chorus within your pack. Are you ready to witness what the world remembers?'];
-                    return ['The Echo Collective is not an army. We are the resonant frequency of everything the Collapse tried to erase.', `Bring 6 Singularity Shards and I will show you the truth behind Node Zero. (${state.collectibles.shards.length}/6)`];
+                    if (state.getShardCount() >= 6) return ['Six Shards hum in chorus within your pack. Are you ready to witness what the world remembers?'];
+                    return ['The Echo Collective is not an army. We are the resonant frequency of everything the Collapse tried to erase.', `Bring 6 Singularity Shards and I will show you the truth behind Node Zero. (${state.getShardCount()}/6)`];
                 },
                 choices: () => {
-                    if (state.getFlag('echo_truth') || state.collectibles.shards.length < 6) return null;
+                    if (state.getFlag('echo_truth') || state.getShardCount() < 6) return null;
                     return [
                         {
                             text: 'Witness the Echo Collective’s truth.',
@@ -986,7 +1001,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                 questCheck: () => !state.quests.bunkerSecret || state.quests.bunkerSecret?.status === 'active',
                 text: () => {
                     if (state.quests.bunkerSecret?.status === 'completed') return ['You read the manifests too... orbital black-sites! Keep your eyes on the sky.'];
-                    return ['Don’t listen to the automated kitchen — the cake was a lie, ALL OF IT!', 'There’s encrypted corporate shipping data locked inside this shelter’s mainframe. Crack it with [Hacking 2] and I’ll split my stash!'];
+                    return ['Don’t trust the automated kitchen — it’s been serving the same “fresh” stew since before the Collapse!', 'There’s encrypted corporate shipping data locked inside this shelter’s mainframe. Crack it with [Hacking 2] and I’ll split my stash!'];
                 },
                 choices: () => {
                     if (state.quests.bunkerSecret?.status === 'completed') return null;
@@ -1014,12 +1029,13 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
             {
                 id: 'echo_monk', name: 'ECHO MONK', x: 4, y: 3, spriteSheet: 'sprite_robed', portrait: 'priest',
                 text: () => {
-                    if (!state.getFlag('ghostline_blessed')) {
+                    const first = !state.getFlag('ghostline_blessed');
+                    if (first) {
                         state.setFlag('ghostline_blessed', true);
                         state.adjustRep('echo', 20);
                         state.addXP(75);
                     }
-                    return ['We dwell in the quiet intervals between corrupted packets.', 'Gather the twelve Singularity Shards before you stand before Node Zero — only memory can heal what force shattered. (+20 Echo Rep on first visit)'];
+                    return ['We dwell in the quiet intervals between corrupted packets.', `Gather the twelve Singularity Shards before you stand before Node Zero — only memory can heal what force shattered.${first ? ' (+20 Echo Rep, +75 XP)' : ''}`];
                 },
             },
         ],
@@ -1108,7 +1124,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                 choices: () => {
                     if (state.getFlag('wayshrine_blessed')) return null;
                     const opts = [];
-                    if (state.collectibles.shards.length >= 1) opts.push({ text: 'Resonate one of your Singularity Shards with the wayshrine (kept).', effect: () => { state.setFlag('wayshrine_blessed', true); state.addXP(280); state.adjustRep('nomads', 30); state.adjustRep('echo', 20); state.unlockAchievement('wayshrine', 'Path of Light', 'Restore the Eternal Road wayshrine.'); audio.play('shard_collect'); return 'MONK: "The fractured glass knits itself whole in cyan light! The road remembers you."'; } });
+                    if (state.getShardCount() >= 1) opts.push({ text: 'Resonate one of your Singularity Shards with the wayshrine (kept).', effect: () => { state.setFlag('wayshrine_blessed', true); state.addXP(280); state.adjustRep('nomads', 30); state.adjustRep('echo', 20); state.unlockAchievement('wayshrine', 'Path of Light', 'Restore the Eternal Road wayshrine.'); audio.play('shard_collect'); return 'MONK: "The fractured glass knits itself whole in cyan light! The road remembers you."'; } });
                     if (state.stats.charisma >= 2) opts.push({ text: '[Charisma 2] "A shrine’s light lives in the people who stop to share a fire."', effect: () => { state.setFlag('wayshrine_blessed', true); state.addXP(210); state.adjustRep('nomads', 25); state.unlockAchievement('wayshrine', 'Path of Light', 'Restore the Eternal Road wayshrine.'); return 'MONK: "...You speak wisely, wanderer. Faith was always the true lantern."'; } });
                     opts.push({ text: 'May the road keep you.', effect: () => null });
                     return opts;
@@ -1118,7 +1134,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
         purpleHeart: [
             {
                 id: 'anomaly_watcher', name: 'ANOMALY WATCHER', x: 6, y: 3, spriteSheet: 'sprite_glitch', portrait: 'weaver',
-                text: () => state.collectibles.shards.length >= 6
+                text: () => state.getShardCount() >= 6
                     ? ['Six Shards already... the violet zone hums whenever you cross its border. Node Zero waits just northeast.']
                     : ['Most researchers go mad studying the purple zones. I simply became untethered.', 'Ask what you wish about the wound in the sky.'],
                 choices: () => {
@@ -1320,26 +1336,36 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                 questCheck: () => true,
                 text: () => [
                     '*THE SINGULARITY CORE AWAKENS — RESONANCE LOCKED*',
-                    `Shards Carried: ${state.collectibles.shards.length}/12 | Alignment: ${state.getAlignmentTitle()} | Scrap: ${state.scrap}`,
-                    '*AWAITING FINAL DIRECTIVE FOR THE CONTINENT.*',
+                    `Shards Carried: ${state.getShardCount()}/12 | Alignment: ${state.getAlignmentTitle()} | Scrap: ${state.scrap}`,
+                    state.getFlag('core_delivered_to')
+                        ? '*AWAITING FINAL DIRECTIVE FOR THE CONTINENT.*'
+                        : '*OPTICAL DATA CORE UNACCOUNTED FOR. FACTION PROTOCOLS SEALED — ONLY A DRIFTER’S DIRECTIVES REMAIN.*',
                 ],
                 choices: () => {
                     const statSum = state.stats.strength + state.stats.hacking + state.stats.charisma + state.stats.survival;
-                    const opts = [
-                        {
+                    const core = state.getFlag('core_delivered_to');
+                    const opts = [];
+                    // Faction endings answer only to those who sided with the faction:
+                    // by trusting them with the Optical Data Core, or by earning their loyalty.
+                    if (core === 'cult' || state.factionRep.cult >= 40) {
+                        opts.push({
                             text: '[Cult] Initialize the Ascension Protocol.',
                             effect: () => {
                                 state.triggerEnding('THE SILICON GOD', 'You surrender flesh to optical light. Your consciousness ripples across a million pre-war servers. The physical wasteland falls silent, while the network blooms eternal.');
                                 return 'ASCENSION SEQUENCE INITIALIZED...';
                             },
-                        },
-                        {
+                        });
+                    }
+                    if (core === 'resistance' || state.factionRep.resistance >= 40) {
+                        opts.push({
                             text: '[Resistance] Trigger the Continental EMP Cascade.',
                             effect: () => {
                                 state.triggerEnding('THE DARK AGE', 'A roaring electromagnetic tide sweeps outward from Node Zero. Every neon sign and orbital sentry goes dark. Humanity inherits a cold, quiet sky — free at last to rebuild by hand.');
                                 return 'EMP CASCADE ARMED...';
                             },
-                        },
+                        });
+                    }
+                    opts.push(
                         {
                             text: '[Nomad] Sever the Geothermal Grid and Walk Away.',
                             effect: () => {
@@ -1347,11 +1373,12 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                                 return 'GEOTHERMAL CORE SEVERED...';
                             },
                         },
-                    ];
+                    );
                     if (state.scrap >= 150) {
                         opts.push({
                             text: '[Corp — 150 Scrap] Auction Node Zero’s Root Keys to High Orbit.',
                             effect: () => {
+                                state.spendScrap(150);
                                 state.triggerEnding('HOSTILE TAKEOVER', 'Orbital shuttles descend in neat golden columns as credit ledgers explode in your favor. The continent becomes a shining corporate foundry — and you watch it from above the clouds.');
                                 return 'ORBITAL HANDSHAKE CONFIRMED...';
                             },
@@ -1361,12 +1388,12 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                         opts.push({
                             text: '[Solo — Stats 10+] Bind the Spire Exclusively to Your Bio-Signature.',
                             effect: () => {
-                                state.triggerEnding('THE LONE WANDERER', 'You rewrite Node Zero’s kernel around a single heartbeat: yours. Storms part at your stride, drones kneel along the highway, and the wasteland answers to one sovereign wanderer.');
+                                state.triggerEnding('THE SOVEREIGN OF DUST', 'You rewrite Node Zero’s kernel around a single heartbeat: yours. Storms part at your stride, drones kneel along the highway, and the wasteland answers to one sovereign wanderer.');
                                 return 'BIO-SIGNATURE SOVEREIGNTY LOCKED...';
                             },
                         });
                     }
-                    if (state.collectibles.shards.length >= 12) {
+                    if (state.getShardCount() >= SHARD_GOAL) {
                         opts.push({
                             text: '[True Ending — 12 Shards] Unite the Twelve Memories — Initiate SYMBIOSIS.',
                             effect: () => {

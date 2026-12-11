@@ -96,8 +96,31 @@ export class LightingSystem {
         return lerp(0.15, 0.95, (t - 17) / 4);
     }
 
+    /**
+     * Keeps the frame's light count bounded. Dense spots (the monolith wall along the map's
+     * north-east edge emits 100+ lights) otherwise cost several ms on integrated GPUs.
+     * The brightest lights nearest the screen centre win; the rest are dropped this frame.
+     */
+    _capLights(viewW, viewH, max = 48) {
+        const L = this.lights;
+        // Drop lights entirely off screen first
+        let n = 0;
+        for (let i = 0; i < L.length; i++) {
+            const l = L[i];
+            if (l.x + l.radius < 0 || l.y + l.radius < 0 || l.x - l.radius > viewW || l.y - l.radius > viewH) continue;
+            L[n++] = l;
+        }
+        L.length = n;
+        if (n <= max) return;
+        const cx = viewW * 0.5, cy = viewH * 0.5, diag = Math.hypot(cx, cy) || 1;
+        for (const l of L) l._rank = l.intensity * (1.25 - Math.hypot(l.x - cx, l.y - cy) / diag);
+        L.sort((a, b) => b._rank - a._rank);
+        L.length = max;
+    }
+
     render(targetCtx, viewW, viewH, timeOfDay, biome, weather) {
         this.resize(viewW, viewH);
+        this._capLights(viewW, viewH);
         const lctx = this.ctx;
         const lw = this.canvas.width;
         const lh = this.canvas.height;

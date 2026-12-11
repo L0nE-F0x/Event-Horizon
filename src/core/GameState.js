@@ -3,7 +3,7 @@
 // ============================================================
 import {
     SAVE_KEY, NGPLUS_KEY, SETTINGS_KEY,
-    FOOD_ITEMS, SETTINGS_SCHEMA, DEFAULT_BINDINGS,
+    FOOD_ITEMS, SETTINGS_SCHEMA, DEFAULT_BINDINGS, SHARD_GOAL,
 } from '../config/constants.js';
 
 function sanitizeSettings(raw) {
@@ -50,19 +50,28 @@ export class GameState {
     }
 
     loadSettings() {
+        let raw = null;
         try {
-            const raw = localStorage.getItem(SETTINGS_KEY);
-            const parsed = raw ? JSON.parse(raw) : {};
-            // Honor OS reduced-motion preference on first visit
-            if (!raw && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-                parsed.reducedMotion = true;
-                parsed.screenShake = false;
-            }
-            return sanitizeSettings(parsed);
+            raw = localStorage.getItem(SETTINGS_KEY);
         } catch (_) {
             this.storageBlocked = true;
             return sanitizeSettings({});
         }
+        let parsed = {};
+        try {
+            parsed = raw ? JSON.parse(raw) : {};
+        } catch (_) {
+            parsed = {}; // Unreadable settings: fall back to defaults (storage itself still works)
+        }
+        // Honor OS reduced-motion preference on first visit
+        if (!raw && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+            parsed.reducedMotion = true;
+            parsed.screenShake = false;
+        }
+        const settings = sanitizeSettings(parsed);
+        // Zero-HUD photo mode is a moment, not a preference: every session starts with the HUD on
+        settings.zeroHud = false;
+        return settings;
     }
 
     saveSettings() {
@@ -167,6 +176,8 @@ export class GameState {
     }
 
     save() {
+        // Never persist a finished run: a 0-HP or post-ending snapshot would load as a broken game
+        if (this.worldFlags.game_over || this.worldFlags.game_won) return false;
         try {
             const data = {
                 version: this.version,
@@ -196,10 +207,12 @@ export class GameState {
                 playTimeSec: this.playTimeSec,
             };
             localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+            this.lastSaveFailed = false;
             this.emit('saved');
             return true;
         } catch (err) {
             this.storageBlocked = true;
+            this.lastSaveFailed = true;
             console.warn('[GameState] Save failed:', err);
             return false;
         }
@@ -210,6 +223,7 @@ export class GameState {
             const raw = localStorage.getItem(SAVE_KEY);
             if (!raw) return false;
             const d = JSON.parse(raw);
+            if (!d || typeof d !== 'object' || d.worldFlags?.game_over || !(d.player?.hp > 0)) return false;
             this.resetFresh(false);
             Object.assign(this, {
                 currentMap: d.currentMap || 'hab',
@@ -227,7 +241,9 @@ export class GameState {
                 stats: { ...this.stats, ...(d.stats || {}) },
                 factionRep: { ...this.factionRep, ...(d.factionRep || {}) },
                 achievements: d.achievements || {},
-                worldFlags: { ...this.worldFlags, ...(d.worldFlags || {}) },
+                // A loaded run is always live play: 1.0 let you save on the ending screen, and a
+                // stale game_won would silently block every later save and all damage
+                worldFlags: { ...this.worldFlags, ...(d.worldFlags || {}), game_won: false, game_over: false },
                 lootedNodes: d.lootedNodes || {},
                 collectibles: {
                     shards: Array.isArray(d.collectibles?.shards) ? d.collectibles.shards : [],
@@ -355,7 +371,7 @@ export class GameState {
             if (stat in this.stats) this.stats[stat] += val;
         }
         if (this.implants.length >= 4) {
-            this.unlockAchievement('fully_upgraded', 'More Machine Than Man', 'Install 4 cyberware implants.');
+            this.unlockAchievement('fully_upgraded', 'Chrome Over Bone', 'Install 4 cyberware implants.');
         }
         this.emit('implant', { name, bonuses });
         return true;
@@ -513,13 +529,18 @@ export class GameState {
         return Object.values(this.quests).find(q => q.status === 'active') || null;
     }
 
+    /** Shards counted toward the goal (13 exist in the world, so one is optional). */
+    getShardCount() {
+        return Math.min(SHARD_GOAL, this.collectibles.shards.length);
+    }
+
     collectShard(shardId, silent = false) {
         if (this.collectibles.shards.includes(shardId)) return false;
         this.collectibles.shards.push(shardId);
-        const count = this.collectibles.shards.length;
+        const count = this.getShardCount();
         if (!silent) this.addXP(100);
         if (count >= 1) this.unlockAchievement('shard_1', 'First Glimpse', 'Recover a Singularity Shard.');
-        if (count >= 12) this.unlockAchievement('shard_12', 'Singularity Awakened', 'Recover all 12 Singularity Shards.');
+        if (count >= SHARD_GOAL) this.unlockAchievement('shard_12', 'Singularity Awakened', `Recover all ${SHARD_GOAL} Singularity Shards.`);
         this.emit('shard', { shardId, count });
         return true;
     }

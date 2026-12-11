@@ -14,6 +14,8 @@ export class InputManager {
         this.device = 'keyboard'; // 'keyboard' | 'gamepad' | 'touch'
         this.gamepadIndex = null;
         this._prevPadButtons = [];
+        this._prevStickNav = 0;
+        this.padVec = { x: 0, y: 0 };
         this.actionCallbacks = new Map();
 
         this._bindWindowEvents();
@@ -25,11 +27,14 @@ export class InputManager {
         this.actionCallbacks.get(action).add(fn);
     }
 
-    _fireAction(action) {
+    _fireAction(action, info = null) {
         this.justPressed.add(action);
         const cbs = this.actionCallbacks.get(action);
         if (cbs) {
-            for (const fn of cbs) fn(action);
+            for (const fn of cbs) {
+                // One failing handler must never take input (or the frame) down with it
+                try { fn(action, info); } catch (err) { console.error(`[Input] '${action}' handler failed:`, err); }
+            }
         }
     }
 
@@ -51,7 +56,14 @@ export class InputManager {
 
     _bindWindowEvents() {
         window.addEventListener('keydown', (e) => {
-            if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) return;
+            const tag = e.target?.tagName;
+            if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
+                // Escape still closes menus while a settings control has focus
+                if (e.code !== 'Escape') return;
+                e.target.blur();
+            }
+            // A focused menu button answers Enter/Space natively; never double-fire game actions
+            if ((e.code === 'Enter' || e.code === 'Space') && tag === 'BUTTON' && e.target.offsetParent !== null) return;
             this.device = 'keyboard';
             const firstPress = !this.keysDown.has(e.code);
             this.keysDown.add(e.code);
@@ -95,6 +107,7 @@ export class InputManager {
             this.mouse.x = e.clientX - r.left;
             this.mouse.y = e.clientY - r.top;
             this.mouse.active = true;
+            this.mouse.lastMoveTs = performance.now();
             if (e.pointerType === 'mouse') this.device = 'keyboard';
         });
 
@@ -108,10 +121,11 @@ export class InputManager {
             this.mouse.x = e.clientX - r.left;
             this.mouse.y = e.clientY - r.top;
             this.mouse.active = true;
+            this.mouse.lastMoveTs = performance.now();
             if (e.button === 0) {
                 this.mouse.left = true;
                 this.mouse.justLeft = true;
-                this._fireAction('attack');
+                this._fireAction('attack', { source: 'mouse' });
             } else if (e.button === 2) {
                 this.mouse.right = true;
                 this.mouse.justRight = true;
@@ -127,7 +141,9 @@ export class InputManager {
         window.addEventListener('gamepaddisconnected', (e) => {
             if (this.gamepadIndex === e.gamepad.index) {
                 this.gamepadIndex = null;
-                this._fireAction('pause');
+                this._prevPadButtons = [];
+                this.padVec = { x: 0, y: 0 };
+                this._fireAction('pad_disconnect');
             }
         });
     }
@@ -219,8 +235,14 @@ export class InputManager {
         return false;
     }
 
-    pollGamepad() {
-        if (!navigator.getGamepads) return { x: 0, y: 0 };
+    /**
+     * Polls the gamepad once per frame (called from the main loop, on every screen,
+     * so a controller can drive menus and dialogue too). Button state is recorded
+     * before any action fires, so a handler that reads input can never re-trigger it.
+     */
+    updateGamepad() {
+        this.padVec = { x: 0, y: 0 };
+        if (!navigator.getGamepads) return;
         const pads = navigator.getGamepads();
         let pad = this.gamepadIndex !== null ? pads[this.gamepadIndex] : null;
         if (!pad) {
@@ -228,7 +250,7 @@ export class InputManager {
                 if (p && p.connected) { pad = p; this.gamepadIndex = p.index; break; }
             }
         }
-        if (!pad) return { x: 0, y: 0 };
+        if (!pad) return;
 
         let gx = pad.axes[0] || 0;
         let gy = pad.axes[1] || 0;
@@ -240,20 +262,31 @@ export class InputManager {
             gx = (gx / mag) * scaled;
             gy = (gy / mag) * scaled;
         }
+        this.padVec = { x: gx, y: gy };
 
-        // Standard Gamepad mapping: 0=A(interact), 1=B(dash), 2=X(attack), 3=Y(gadget), 8=Back(map), 9=Start(pause)
-        const map = { 0: 'interact', 1: 'dash', 2: 'attack', 3: 'gadget', 4: 'inventory', 5: 'journal', 8: 'map', 9: 'pause' };
+        // Standard mapping: 0=A interact/select, 1=B dash/back, 2=X attack, 3=Y gadget,
+        // 4/5 bumpers PDA/journal, 8=Back map, 9=Start pause, 12-15 D-pad menu navigation
+        const map = {
+            0: 'interact', 1: 'pad_b', 2: 'attack', 3: 'gadget', 4: 'inventory', 5: 'journal',
+            8: 'map', 9: 'pause', 12: 'nav_up', 13: 'nav_down', 14: 'nav_left', 15: 'nav_right',
+        };
+        const fired = [];
         for (const [idxStr, act] of Object.entries(map)) {
             const idx = Number(idxStr);
             const pressed = !!pad.buttons[idx]?.pressed;
             const prev = !!this._prevPadButtons[idx];
-            if (pressed && !prev) {
-                this.device = 'gamepad';
-                this._fireAction(act);
-            }
             this._prevPadButtons[idx] = pressed;
+            if (pressed && !prev) fired.push(act);
         }
-        return { x: gx, y: gy };
+        // Stick flicks also step through menus (edge-triggered, no auto-repeat)
+        const stickNav = gy < -0.6 ? -1 : gy > 0.6 ? 1 : 0;
+        if (stickNav !== 0 && stickNav !== this._prevStickNav) fired.push(stickNav < 0 ? 'nav_up_stick' : 'nav_down_stick');
+        this._prevStickNav = stickNav;
+
+        for (const act of fired) {
+            this.device = 'gamepad';
+            this._fireAction(act, { source: 'gamepad' });
+        }
     }
 
     getMoveVector() {
@@ -268,7 +301,7 @@ export class InputManager {
             vy = this.touchVec.y;
         }
 
-        const padVec = this.pollGamepad();
+        const padVec = this.padVec;
         if (vx === 0 && vy === 0 && (padVec.x !== 0 || padVec.y !== 0)) {
             vx = padVec.x;
             vy = padVec.y;

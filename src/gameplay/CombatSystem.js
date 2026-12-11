@@ -39,6 +39,13 @@ export class CombatSystem {
         this.projectiles.push({ x, y, vx, vy, damage, friendly, life: 1.15 });
     }
 
+    // The blade sweeps the half-circle the player faces (plus a little behind the shoulder),
+    // matching the drawn arc; point-blank foes are always caught.
+    _inBladeArc(dx, dy, d, dirVec) {
+        if (d < 0.45) return true;
+        return (dx * dirVec.x + dy * dirVec.y) / d > -0.25;
+    }
+
     tryPlayerAttack(entities, aimWorldPos = null) {
         if (this.attackCooldown > 0) return false;
         const pl = this.state.player;
@@ -47,11 +54,13 @@ export class CombatSystem {
             ? (dirVec.x >= 0 ? 'right' : 'left')
             : (dirVec.y >= 0 ? 'down' : 'up');
 
-        // Auto-select Energy Blade if any hostile is within close quarters (< 1.75 tiles)!
+        // Auto-select the Energy Blade when a hostile is within close quarters (< 1.75 tiles) AND
+        // inside the arc the blade will sweep. A foe behind you must not swallow the shot you aimed ahead.
         let closeHostile = null;
         for (const npc of entities.activeNPCs) {
             if (!npc.isHostile || npc.dead || npc.hidden) continue;
-            if (Math.hypot(npc.x - pl.x, npc.y - pl.y) <= 1.75) {
+            const d = Math.hypot(npc.x - pl.x, npc.y - pl.y);
+            if (d <= 1.75 && this._inBladeArc(npc.x - pl.x, npc.y - pl.y, d, dirVec)) {
                 closeHostile = npc;
                 break;
             }
@@ -72,7 +81,7 @@ export class CombatSystem {
                 const dx = npc.x - pl.x;
                 const dy = npc.y - pl.y;
                 const d = Math.hypot(dx, dy);
-                if (d <= 1.85) {
+                if (d <= 1.85 && this._inBladeArc(dx, dy, d, dirVec)) {
                     this.damageEnemy(npc, dmg, dx / Math.max(0.1, d), dy / Math.max(0.1, d), entities);
                 }
             }
@@ -120,6 +129,11 @@ export class CombatSystem {
         const pl = this.state.player;
         const nearbyHostiles = entities.activeNPCs.filter(n => n.isHostile && !n.dead && !n.hidden && Math.hypot(n.x - pl.x, n.y - pl.y) < 5.5);
 
+        // 0. Badly hurt: a Stim comes before any grenade
+        if (pl.hp < pl.maxHp * 0.4 && this.state.hasItem('Stim Pack')) {
+            return this._useStim(pl);
+        }
+
         // 1. EMP Grenade against hostiles (huge bonus vs drones + 3s stun!)
         if (nearbyHostiles.length > 0 && this.state.hasItem('EMP Grenade')) {
             this.state.removeItem('EMP Grenade', 1);
@@ -154,12 +168,7 @@ export class CombatSystem {
 
         // 3. Quick Stim Pack heal
         if (pl.hp < pl.maxHp && this.state.hasItem('Stim Pack')) {
-            this.state.removeItem('Stim Pack', 1);
-            const gained = this.state.heal(35);
-            this.particles.ring(pl.x, pl.y, '#4ade80', 1.5, 0.35);
-            this.particles.addFloatingText(pl.x, pl.y - 0.7, `+${gained} HP`, '#4ade80', 1.05);
-            this.audio.play('heal');
-            return 'stim';
+            return this._useStim(pl);
         }
 
         // 4. Quick Eat first food if hungry
@@ -175,13 +184,24 @@ export class CombatSystem {
         return null;
     }
 
+    _useStim(pl) {
+        this.state.removeItem('Stim Pack', 1);
+        const gained = this.state.heal(35);
+        this.particles.ring(pl.x, pl.y, '#4ade80', 1.5, 0.35);
+        this.particles.addFloatingText(pl.x, pl.y - 0.7, `+${gained} HP`, '#4ade80', 1.05);
+        this.audio.play('heal');
+        return 'stim';
+    }
+
     damageEnemy(npc, amount, kbX, kbY, entities) {
         if (npc.dead) return;
         npc.hp = (npc.hp ?? npc.maxHp ?? 50) - amount;
         npc.hitFlash = 0.14;
         npc.aggro = true;
-        npc.x += kbX * 0.22;
-        npc.y += kbY * 0.22;
+        npc.provokedTimer = 6; // Fights back even if the player retreats into a safe zone
+        // Knockback slides along walls instead of shoving the enemy into them
+        const map = this._map;
+        if (map && (kbX || kbY)) moveWithCollision(map, npc, kbX * 0.22, kbY * 0.22, 0.25);
 
         const sparkColor = npc.enemyType === 'drone' ? '#ffd166' : '#f87171';
         this.particles.burst(npc.x, npc.y, 9, sparkColor, 3.2, 2.4, 0.3, true);
@@ -270,6 +290,7 @@ export class CombatSystem {
     }
 
     update(dt, map, entities) {
+        this._map = map;
         const pl = this.state.player;
         if (this.attackCooldown > 0) this.attackCooldown -= dt;
         if (this.dashCooldown > 0) this.dashCooldown -= dt;
@@ -284,7 +305,7 @@ export class CombatSystem {
         // Active Cyber-Dash motion + cyan afterimage trail
         if (this.dashTimer > 0) {
             this.dashTimer -= dt;
-            moveWithCollision(map, pl, this.dashVx * dt, this.dashVy * dt, 0.24);
+            moveWithCollision(map, pl, this.dashVx * dt, this.dashVy * dt, 0.25);
             this._afterimageAccum += dt;
             if (this._afterimageAccum >= 0.035) {
                 this._afterimageAccum = 0;

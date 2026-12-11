@@ -2,7 +2,7 @@
 // Event Horizon — Main Engine & Game Loop
 // Native Canvas 2D HD-Pixel-Art RPG Engine
 // ============================================================
-import { GAME_VERSION, GROUND, PROP, BIOMES } from './config/constants.js';
+import { GAME_VERSION, GROUND, PROP, BIOMES, SHARD_GOAL } from './config/constants.js';
 import { AssetLoader } from './core/AssetLoader.js';
 import { AudioEngine } from './core/AudioEngine.js';
 import { GameState } from './core/GameState.js';
@@ -12,7 +12,7 @@ import { SETTLEMENTS, getWorldBiome } from './world/WorldBlueprint.js';
 import { validateWorld } from './world/MapValidator.js';
 import { Renderer } from './render/Renderer.js';
 import { ParticleSystem } from './render/ParticleSystem.js';
-import { EntitySystem, moveWithCollision } from './gameplay/EntitySystem.js';
+import { EntitySystem, moveWithCollision, findSafeLanding } from './gameplay/EntitySystem.js';
 import { CombatSystem } from './gameplay/CombatSystem.js';
 import { getWorldObjectDialogue, checkVaultAccess, SHARD_VISIONS } from './lore/LoreData.js';
 import { MapOverlay } from './ui/MapOverlay.js';
@@ -53,6 +53,9 @@ class EventHorizonApp {
 
         this.portalCooldown = 0;
         this.stepDistance = 0;
+        this._zoneCandidate = null;
+        this._zoneCandidateTime = 0;
+        this._frameErrors = 0;
         this.bladeRunnerTimer = 0;
         this.lastSettlementId = null;
         this.nearestInteract = null;
@@ -126,6 +129,13 @@ class EventHorizonApp {
             this.renderer.resize(this.state.settings.pixelZoom);
         });
 
+        // Pause when the window loses focus or the tab is hidden, so a player who
+        // alt-tabs never comes back to a fight they could not see.
+        window.addEventListener('blur', () => this.ui.autoPause());
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) this.ui.autoPause();
+        });
+
         // Subscribe to GameState events for feedback toasts & SFX
         this.state.onEvent((type, payload) => {
             if (type === 'level_up') {
@@ -145,11 +155,26 @@ class EventHorizonApp {
         });
 
         // Unified Action Listeners
-        this.input.onAction('interact', () => {
+        this.input.onAction('interact', (_, info) => {
+            // Controller A selects the focused menu item (dialogue choice, pause button, title menu)
+            if (info?.source === 'gamepad' && this.ui.activateFocusedMenuItem()) return;
             if (this.ui.dialogue) { this.ui.advanceDialogue(); return; }
             if (this.ui.isBlockingGameplay()) return;
             this.handleInteract();
         });
+        this.input.onAction('pad_b', () => {
+            if (this.ui.goBack()) return;
+            if (this.ui.isBlockingGameplay()) return;
+            this.combat.tryDash(this.input.getMoveVector());
+        });
+        const nav = (step) => () => this.ui.navigateMenu(step);
+        this.input.onAction('nav_up', nav(-1));
+        this.input.onAction('nav_down', nav(1));
+        this.input.onAction('nav_up_stick', () => { if (this.ui.isBlockingGameplay()) this.ui.navigateMenu(-1); });
+        this.input.onAction('nav_down_stick', () => { if (this.ui.isBlockingGameplay()) this.ui.navigateMenu(1); });
+        this.input.onAction('nav_left', () => { this.ui.adjustFocusedSetting(-1); });
+        this.input.onAction('nav_right', () => { this.ui.adjustFocusedSetting(1); });
+        this.input.onAction('pad_disconnect', () => this.ui.autoPause());
         this.input.onAction('confirm', () => {
             if (this.ui.dialogue) this.ui.advanceDialogue();
         });
@@ -158,11 +183,14 @@ class EventHorizonApp {
                 if (this.ui.dialogue) this.ui.selectDialogueChoice(i - 1);
             });
         }
-        this.input.onAction('attack', () => {
+        this.input.onAction('attack', (_, info) => {
             if (this.ui.isBlockingGameplay()) return;
-            const aimWorld = this.input.device === 'keyboard' && this.input.mouse.active
-                ? this.renderer.screenToWorld(this.input.mouse.x, this.input.mouse.y)
-                : null;
+            // Clicks aim at the cursor; F aims at the cursor only while the mouse is in use,
+            // otherwise it fires the way the player is facing.
+            const m = this.input.mouse;
+            const mouseAim = info?.source === 'mouse' ||
+                (this.input.device === 'keyboard' && m.active && performance.now() - (m.lastMoveTs || 0) < 2500);
+            const aimWorld = mouseAim ? this.renderer.screenToWorld(m.x, m.y) : null;
             this.combat.tryPlayerAttack(this.entities, aimWorld);
         });
         this.input.onAction('dash', () => {
@@ -174,17 +202,17 @@ class EventHorizonApp {
             this.combat.useGadget(this.entities);
         });
         this.input.onAction('inventory', () => {
-            if (!this.ui.inWorld || this.ui.paused || this.ui.dialogue) return;
+            if (!this.ui.inWorld || this.ui.paused || this.ui.dialogue || this.ui.isEndScreen()) return;
             this.ui.closeWorldMap();
             this.pda.togglePDA();
         });
         this.input.onAction('journal', () => {
-            if (!this.ui.inWorld || this.ui.paused || this.ui.dialogue) return;
+            if (!this.ui.inWorld || this.ui.paused || this.ui.dialogue || this.ui.isEndScreen()) return;
             this.ui.closeWorldMap();
             this.pda.toggleJournal();
         });
         this.input.onAction('map', () => {
-            if (!this.ui.inWorld || this.ui.paused || this.ui.dialogue) return;
+            if (!this.ui.inWorld || this.ui.paused || this.ui.dialogue || this.ui.isEndScreen()) return;
             this.ui.toggleWorldMap();
         });
         this.input.onAction('pause', () => {
@@ -192,9 +220,9 @@ class EventHorizonApp {
             this.ui.togglePause();
         });
         this.input.onAction('toggleHud', () => {
-            if (!this.ui.inWorld) return;
+            if (!this.ui.inWorld || this.ui.isBlockingGameplay()) return;
+            // Session-only photo mode (not saved), so one stray press never hides the HUD next visit
             this.state.settings.zeroHud = !this.state.settings.zeroHud;
-            this.state.saveSettings();
             this.ui.applySettingsUI();
         });
     }
@@ -205,7 +233,8 @@ class EventHorizonApp {
         this.particles.reset();
         this.combat.reset();
 
-        if (loadSave && this.state.load()) {
+        const loaded = loadSave && this.state.load();
+        if (loaded) {
             // Sync already-collected pickups & looted crates/drones on map tiles
             this._syncMapPropsWithSave();
         } else {
@@ -214,6 +243,11 @@ class EventHorizonApp {
             this.state.player.x = 5.0;
             this.state.player.y = 5.5;
         }
+
+        // A save made somewhere unstandable (e.g. an old river landing) resumes on solid ground
+        const safe = findSafeLanding(this.currentMap(), this.state.player.x, this.state.player.y);
+        this.state.player.x = safe.x;
+        this.state.player.y = safe.y;
 
         this.mapOverlay.maps = this.maps;
         this.mapOverlay._buildBaseWorldMap();
@@ -230,7 +264,10 @@ class EventHorizonApp {
         this.audio.setZone(this._getAudioZone(), this.particles.weather);
         this.ui.updateHUD(this.currentMap(), this.fps, this._getLocationLabel());
 
-        if (!loadSave) {
+        if (loadSave && !loaded) {
+            this.ui.showToast('SAVE UNREADABLE', 'Starting a fresh journey instead.', '#f5b942');
+        }
+        if (!loaded) {
             this.ui.showToast('HABITATION POD 04', 'Check your terminal [E], then exit south into the Compound.', '#2ef2d6');
         }
     }
@@ -252,9 +289,12 @@ class EventHorizonApp {
                 if (!key.startsWith(`${mid}:`)) continue;
                 const [xs, ys] = key.slice(mid.length + 1).split(',');
                 const tx = Number(xs), ty = Number(ys);
-                if (m.props[ty]?.[tx] === PROP.CRATE) m.props[ty][tx] = PROP.CRATE_OPEN;
-                else if (m.props[ty]?.[tx] === PROP.BROKEN_DRONE) m.props[ty][tx] = PROP.DRONE_SALVAGED;
-                else if (m.props[ty]?.[tx] === PROP.DESERT_LOG) m.props[ty][tx] = PROP.NONE;
+                const pr = m.props[ty]?.[tx];
+                if (pr === PROP.CRATE) m.props[ty][tx] = PROP.CRATE_OPEN;
+                else if (pr === PROP.BROKEN_DRONE) m.props[ty][tx] = PROP.DRONE_SALVAGED;
+                else if (pr === PROP.DESERT_LOG || pr === PROP.ITEM_STAR || pr === PROP.ITEM_CACHE || pr === PROP.SECRET_WALL) {
+                    m.props[ty][tx] = PROP.NONE;
+                }
             }
         }
     }
@@ -263,8 +303,9 @@ class EventHorizonApp {
         const dest = this.maps[toMapId];
         if (!dest) return;
         this.state.currentMap = toMapId;
-        this.state.player.x = toX + 0.5;
-        this.state.player.y = toY + 0.5;
+        const spot = findSafeLanding(dest, toX + 0.5, toY + 0.5);
+        this.state.player.x = spot.x;
+        this.state.player.y = spot.y;
         this.portalCooldown = 0.55;
         this.combat.reset();
         this.particles.reset();
@@ -343,6 +384,7 @@ class EventHorizonApp {
             // Secret Wall in Compound!
             if (prop === PROP.SECRET_WALL) {
                 map.props[ty][tx] = PROP.NONE;
+                this.state.markNodeLooted(map.id, tx, ty);
                 this.audio.play('secret_wall');
                 this.particles.burst(tx + 0.5, ty + 0.5, 14, '#94a3b8', 2.5, 2.5, 0.4, false);
                 this.state.unlockAchievement('secret_wall', 'Hidden Passage', 'Discover the secret bulkhead in the Compound wall.');
@@ -386,17 +428,17 @@ class EventHorizonApp {
                 map.props[ty][tx] = PROP.NONE;
                 const sid = map.shardId || `shard_${map.id}`;
                 this.state.collectShard(sid);
-                const count = this.state.collectibles.shards.length;
+                const count = this.state.getShardCount();
                 this.audio.play('shard_collect');
                 this.particles.ring(tx + 0.5, ty + 0.5, '#c084fc', 3.0, 0.6);
                 this.particles.burst(tx + 0.5, ty + 0.5, 22, '#f5b942', 3.8, 2.8, 0.6, true);
                 this.ui.openDialogue({
-                    speaker: `SINGULARITY SHARD (${count}/12)`,
+                    speaker: `SINGULARITY SHARD (${count}/${SHARD_GOAL})`,
                     portrait: 'nodeZero',
                     lines: [
                         'Your fingers close around the faceted violet-gold crystal.',
                         SHARD_VISIONS[Math.min(count - 1, SHARD_VISIONS.length - 1)],
-                        `> SINGULARITY SHARD ACQUIRED (${count}/12) • +100 XP`,
+                        `> SINGULARITY SHARD ACQUIRED (${count}/${SHARD_GOAL}) • +100 XP`,
                     ],
                 });
                 return;
@@ -404,6 +446,7 @@ class EventHorizonApp {
 
             if (prop === PROP.ITEM_STAR) {
                 map.props[ty][tx] = PROP.NONE;
+                this.state.markNodeLooted(map.id, tx, ty);
                 const frags = this.state.incFlag('star_fragments', 1);
                 this.state.addScrap(5);
                 this.audio.play('item_pickup');
@@ -414,6 +457,7 @@ class EventHorizonApp {
 
             if (prop === PROP.ITEM_CACHE) {
                 map.props[ty][tx] = PROP.NONE;
+                this.state.markNodeLooted(map.id, tx, ty);
                 const scrapAmt = 24 + Math.floor(Math.random() * 16);
                 const foods = ['Ration Pack', 'Canned Stew', 'Energy Bar'];
                 const food = foods[Math.floor(Math.random() * foods.length)];
@@ -519,8 +563,9 @@ class EventHorizonApp {
                 this.state.advanceTime(1.5);
                 this.state.hunger = Math.max(0, this.state.hunger - 4);
                 this.state.fatigue = Math.max(0, this.state.fatigue - 3);
-                this.state.player.x = d.x - 0.5;
-                this.state.player.y = d.y + 0.5;
+                const spot = findSafeLanding(this.maps.world, d.x - 0.5, d.y + 0.5);
+                this.state.player.x = spot.x;
+                this.state.player.y = spot.y;
                 this.entities.syncCompanion(true);
                 this.renderer.snapCamera(this.state.player.x, this.state.player.y);
                 this.mapOverlay.exploreAround(d.x, d.y, 2);
@@ -596,7 +641,16 @@ class EventHorizonApp {
             this.mapOverlay.exploreAround(pl.x, pl.y, 2);
             const curBiome = getWorldBiome(pl.x, pl.y);
             map.biome = curBiome;
-            this.audio.setZone(this._getAudioZone(), this.particles.weather);
+            // Only switch the soundscape once a new zone has held for a moment, so walking
+            // along a biome border never makes the music and ambience stutter.
+            const zone = this._getAudioZone();
+            if (zone !== this._zoneCandidate) {
+                this._zoneCandidate = zone;
+                this._zoneCandidateTime = 0;
+            } else {
+                this._zoneCandidateTime += dt;
+                if (this._zoneCandidateTime >= 1.2) this.audio.setZone(zone, this.particles.weather);
+            }
 
             // Settlement banner & discovery
             let insideSet = null;
@@ -624,7 +678,7 @@ class EventHorizonApp {
                     if (outsideCompound) {
                         this.state.setFlag('compound_doors_open', true);
                         this.state.updateQuest('nexus', 'active', 'Follow the cracked highway southeast from the Compound to reach Nexus-7.', 'Neon Oasis', 'NEXUS_7');
-                        this.ui.showToast('THE WASTELAND', 'Follow the cracked highway southeast toward Rook’s campfire and Nexus-7.', '#2ef2d6');
+                        this.ui.showToast('BEYOND THE WALL', 'Follow the cracked highway southeast toward Rook’s campfire and Nexus-7.', '#2ef2d6');
                         this.audio.play('town_enter');
                     }
                 }
@@ -645,7 +699,7 @@ class EventHorizonApp {
                         portrait: 'weaver',
                         lines: [
                             '*Warm analog synth chords swell out of the buzzing neon sign as twilight rain cools your visor...*',
-                            '"All those moments will be preserved in code — unless you break the loop."',
+                            '"Every signal you ever sent is still echoing out here in the rain — unless you break the loop."',
                             '> SECRET PARADOX PROTOCOL UNLOCKED (New ending available at Node Zero! +150 XP)',
                         ],
                     });
@@ -681,8 +735,20 @@ class EventHorizonApp {
     }
 
     _loop(nowTs) {
+        // Schedule the next frame first: an exception in one frame must never stop the game.
+        requestAnimationFrame((t) => this._loop(t));
+        try {
+            this._frame(nowTs);
+        } catch (err) {
+            if (this._frameErrors++ < 5) console.error('[Loop] Frame failed:', err);
+            this.input.endFrame();
+        }
+    }
+
+    _frame(nowTs) {
         const wallDt = Math.min(0.1, Math.max(0.001, (nowTs - this._lastWallTs) / 1000));
         this._lastWallTs = nowTs;
+        this.input.updateGamepad();
 
         // Track smoothed FPS
         this._fpsAccum += wallDt;
@@ -699,7 +765,6 @@ class EventHorizonApp {
         if (!this.ui.inWorld) {
             this._renderTitleAtmosphere(wallDt);
             this.input.endFrame();
-            requestAnimationFrame((t) => this._loop(t));
             return;
         }
 
@@ -718,7 +783,9 @@ class EventHorizonApp {
             const pl = this.state.player;
             const mv = this.input.getMoveVector();
             if (this.combat.dashTimer <= 0 && (mv.x !== 0 || mv.y !== 0)) {
-                const spd = 5.3 * this.state.getMoveSpeedModifier() * simDt;
+                // Bog ground drags at careless boots until the Swamp Hermit teaches the safe paths
+                const onBog = map.ground[Math.floor(pl.y)]?.[Math.floor(pl.x)] === GROUND.SWAMP && !this.state.getFlag('swamp_guide');
+                const spd = 5.3 * this.state.getMoveSpeedModifier() * (onBog ? 0.72 : 1) * simDt;
                 const oldX = pl.x, oldY = pl.y;
                 moveWithCollision(map, pl, mv.x * spd, mv.y * spd, 0.25, true);
                 this.entities.resolvePlayerNPCSeparation(map, pl);
@@ -770,7 +837,6 @@ class EventHorizonApp {
         this.ui.updateHUD(activeMap, this.fps, this._getLocationLabel());
 
         this.input.endFrame();
-        requestAnimationFrame((t) => this._loop(t));
     }
 
     _exposeStateContract() {
@@ -783,7 +849,7 @@ class EventHorizonApp {
                 player: { ...this.state.player },
                 level: this.state.leveling.level,
                 scrap: this.state.scrap,
-                shards: this.state.collectibles.shards.length,
+                shards: this.state.getShardCount(),
                 echoes: this.state.collectibles.echoes.length,
                 activeNPCs: this.entities.activeNPCs.length,
                 loadedAssets: this.assets.images.size,
@@ -792,6 +858,10 @@ class EventHorizonApp {
                 fps: Math.round(this.fps),
             }),
             // Staging helpers for automated testing of late-game POIs & endings
+            stageFlag: (key, value) => {
+                this.state.setFlag(key, value);
+                return this.state.getFlag(key);
+            },
             stageTeleport: (mapId, x, y) => {
                 if (this.maps[mapId]) {
                     this.transitionToMap(mapId, x ?? this.maps[mapId].spawnX, y ?? this.maps[mapId].spawnY);

@@ -3,7 +3,7 @@
 // Cyberware, Stats, Factions, Readable Echo Archive & Shard Gallery)
 // + Pinnable Quest Journal
 // ============================================================
-import { FACTIONS, FOOD_ITEMS, KEY_ITEMS } from '../config/constants.js';
+import { FACTIONS, FOOD_ITEMS, KEY_ITEMS, SHARD_GOAL } from '../config/constants.js';
 import { ECHO_ARCHIVE, SHARD_VISIONS } from '../lore/LoreData.js';
 import { ICON_ATLAS } from '../render/Renderer.js';
 
@@ -226,10 +226,10 @@ export class PDAManager {
         });
 
         document.getElementById('pda-quick-save')?.addEventListener('click', () => {
-            this.state.save();
-            this.audio.play('save');
+            const ok = this.state.save();
+            this.audio.play(ok ? 'save' : 'ui_click');
             const b = document.getElementById('pda-quick-save');
-            if (b) b.textContent = 'PROGRESS SAVED ✓';
+            if (b) b.textContent = ok ? 'PROGRESS SAVED ✓' : 'SAVE FAILED: STORAGE BLOCKED';
         });
     }
 
@@ -275,7 +275,7 @@ export class PDAManager {
                     <div class="ach-list">${achList.length ? achList.map(a => `<span class="ach-tag">★ ${a.title}</span>`).join('') : '<span class="pda-empty">None unlocked yet.</span>'}</div>
                 </div>
                 <div class="pda-col">
-                    <h3 class="pda-sec-title">SINGULARITY SHARDS (${shards.length}/12)</h3>
+                    <h3 class="pda-sec-title">SINGULARITY SHARDS (${this.state.getShardCount()}/${SHARD_GOAL})</h3>
                     <div class="pda-list">${shardHtml}</div>
                 </div>
             </div>

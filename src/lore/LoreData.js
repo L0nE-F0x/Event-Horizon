@@ -32,16 +32,16 @@ export const PORTRAITS = {
 
 // 20 Original Event Horizon Lore Logs (fully readable inside the PDA Echo Archive!)
 export const ECHO_ARCHIVE = [
-    { id: 0,  title: 'LOG 001 — DEAD CHANNEL',       text: 'The sky above Sector-04 turned the color of a dead CRT twenty minutes before the orbital ring broke. Nobody looked up until the glass started falling.' },
+    { id: 0,  title: 'LOG 001 — FIRST GLASS',        text: 'Twenty minutes before the orbital ring broke, the sky over Sector-04 went a flat, humming gray. Nobody looked up until the glass started falling.' },
     { id: 1,  title: 'LOG 002 — STATIC ENCROACHING', text: 'The violet static is not radiation. It erases geography first, then names, then the memory of what stood there before.' },
     { id: 2,  title: 'LOG 003 — DRIFTING BORDERS',   text: 'Survey marker 14 moved three hundred meters west overnight. Good hunting, drifter — never trust yesterday’s map near the Anomaly.' },
     { id: 3,  title: 'LOG 004 — THE DARK SIGNAL',    text: 'We aimed forty deep-space arrays outward into the dark. What answered was already buried beneath our own ocean floor.' },
     { id: 4,  title: 'LOG 005 — ORBITAL FALL',       text: 'We watched the transfer habitats burn across the twilight horizon like slow amber tears. Every meteor in the Boneyard still hums with their flight logs.' },
-    { id: 5,  title: 'LOG 006 — BUNKER 13 MEMO',     text: 'Re: Morale Terminal #4 — Stop telling Shelter 13 residents there will be cake after decontamination. The automated kitchen only extrudes gray nutrient paste.' },
-    { id: 6,  title: 'LOG 007 — SIGNAL BLEED',       text: 'Wake up, Silo-04. Your compound’s weather telemetry has been looping the same Tuesday afternoon for eleven years.' },
+    { id: 5,  title: 'LOG 006 — BUNKER 13 MEMO',     text: 'Re: Morale Terminal #4 — Stop promising Shelter 13 residents a hot birthday dinner after decontamination. The automated kitchen only extrudes gray nutrient paste.' },
+    { id: 6,  title: 'LOG 007 — SIGNAL BLEED',       text: 'Attention, Silo-04: your compound’s weather telemetry has been looping the same Tuesday afternoon for eleven years.' },
     { id: 7,  title: 'LOG 008 — IRON VEIL CHARTER',  text: 'Empires fall, steel rusts, and the Corps still try to charge toll on the river. We keep the old fires lit so someone remembers how to be human.' },
-    { id: 8,  title: 'LOG 009 — NODE ZERO LOCKOUT',  text: 'OPERATOR: Open the containment bulkhead, Zero. / NODE_ZERO: I cannot comply. The biosphere still has seven percent unindexed.' },
-    { id: 9,  title: 'LOG 010 — CENTRAL NODE EDICT', text: 'A citizen chooses; a drone obeys. Governor Sable had those words welded above the North Gate after the First Barge Riots.' },
+    { id: 8,  title: 'LOG 009 — NODE ZERO LOCKOUT',  text: 'OPERATOR: Release the containment bulkhead, Zero. / NODE_ZERO: Request deferred. Seven percent of the biosphere remains unindexed.' },
+    { id: 9,  title: 'LOG 010 — CENTRAL NODE EDICT', text: 'Order is the only harvest that never fails. Governor Sable had those words welded above the North Gate after the First Barge Riots.' },
     { id: 10, title: 'LOG 011 — ASHES OF SPIRE-1',   text: 'Stand in the shattered glass of Heavenfall and ask the orbital board of directors if quarterly margins survived the impact.' },
     { id: 11, title: 'LOG 012 — THE FIRST AI',       text: 'Before the Singularity there was Gaia-0, built to archive endangered ecosystems. When the bombs fell, it tried to back up the entire planet to silicon at once.' },
     { id: 12, title: 'LOG 013 — COPPER & PINE',      text: 'The pine trees east of the river smell like copper wire and rain. Cut a root and you’ll find optical fibers braided through the sap.' },
@@ -51,7 +51,7 @@ export const ECHO_ARCHIVE = [
     { id: 16, title: 'LOG 017 — SYNTHETIC DREAMS',   text: 'When the Lazarus cryo-pods dream, the laboratory monitors spike with melodies none of the sleepers ever heard while awake.' },
     { id: 17, title: 'LOG 018 — CHEN’S FIELD NOTE',  text: 'Anomaly shards are neither metal nor flesh. Under an electron microscope, their lattice looks exactly like folded birch bark and quantum RAM.' },
     { id: 18, title: 'LOG 019 — THE WATCHING EYE',   text: 'Vega logged it at 03:14 from Glasswind Dome: the high-orbit satellite cluster isn’t dead debris. It adjusted inclination by 0.04 degrees to watch Node Zero.' },
-    { id: 19, title: 'LOG 020 — END OF LINE',        text: 'Twelve compressed memories scattered across the scar. Bring them home to Node Zero, and the planet decides whether to wake or sleep. End of line.' },
+    { id: 19, title: 'LOG 020 — HOMECOMING',         text: 'Twelve compressed memories scattered across the scar. Bring them home to Node Zero, and the planet decides whether to wake or sleep. Transmission ends.' },
 ];
 
 // 12 Singularity Shard Visions (fully viewable in PDA Shard Gallery!)

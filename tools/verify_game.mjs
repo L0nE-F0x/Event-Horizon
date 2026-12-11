@@ -328,6 +328,31 @@ async function main() {
         await cdp.pressKey('KeyH', 'h', 80);
         await sleep(150);
 
+        // 9b. Controller B (dash) must never freeze the frame loop (it used to recurse forever)
+        await cdp.evalJS(`(() => {
+            const btn = (p) => ({ pressed: p, value: p ? 1 : 0 });
+            window.__fakePad = { index: 0, connected: true, axes: [0, 0, 0, 0], buttons: Array.from({ length: 16 }, () => btn(false)) };
+            navigator.getGamepads = () => [window.__fakePad];
+            window.__fakePad.buttons[1] = btn(true);
+        })()`);
+        await sleep(250);
+        await cdp.evalJS('window.__fakePad.buttons[1] = { pressed: false, value: 0 }');
+        const beforePad = await cdp.evalJS('window.__EH.getState().player');
+        await cdp.pressKey('KeyD', 'd', 400);
+        await sleep(150);
+        const afterPad = await cdp.evalJS('window.__EH.getState().player');
+        await cdp.evalJS('navigator.getGamepads = () => []');
+        report.checks.push({ name: 'Controller B Press Keeps Game Running', ok: Math.abs(afterPad.x - beforePad.x) > 0.3, moved: +(afterPad.x - beforePad.x).toFixed(2) });
+
+        // 9c. Arriving at Central Node's fast-travel point lands on solid ground (it used to be the river)
+        await cdp.evalJS('window.__EH.stageTeleport("world", 132, 70)');
+        await sleep(400);
+        const cnLand = await cdp.evalJS('window.__EH.getState().player');
+        await cdp.pressKey('KeyA', 'a', 350);
+        await sleep(150);
+        const cnMoved = await cdp.evalJS('window.__EH.getState().player');
+        report.checks.push({ name: 'Central Node Arrival On Solid Ground', ok: Math.abs(cnMoved.x - cnLand.x) > 0.3, landed: { x: cnLand.x, y: cnLand.y } });
+
         // 10. Stage to NODE ZERO -> verify NODE ZERO is visible, interactable, and shows endings!
         await cdp.evalJS('window.__EH.stageTeleport("nodeZero", 5, 4)');
         await sleep(350);
@@ -335,15 +360,36 @@ async function main() {
         await sleep(150);
         await cdp.pressKey('KeyE', 'e', 80);
         await sleep(200);
-        let choiceCount = 0;
-        for (let step = 0; step < 8; step++) {
-            choiceCount = await cdp.evalJS('document.querySelectorAll(".dlg-choice-btn").length');
-            if (choiceCount >= 4) break;
-            await cdp.pressKey('KeyE', 'e', 80);
-            await sleep(180);
-        }
+        const readChoices = async (want) => {
+            let texts = [];
+            for (let step = 0; step < 8; step++) {
+                texts = await cdp.evalJS('[...document.querySelectorAll(".dlg-choice-btn")].map(b => b.textContent)');
+                if (texts.length >= want) break;
+                await cdp.pressKey('KeyE', 'e', 80);
+                await sleep(180);
+            }
+            return texts;
+        };
+        // Without the Optical Data Core delivered, faction endings stay sealed
+        const sealed = await readChoices(3);
+        report.checks.push({
+            name: 'NODE ZERO Seals Faction Endings Without the Core',
+            ok: sealed.length >= 3 && !sealed.some(t => t.includes('[Cult]') || t.includes('[Resistance]')),
+            choices: sealed,
+        });
+        await cdp.pressKey('Escape', 'Escape', 80);
+        await sleep(200);
+        // Deliver the Core to the Cult (staged) -> the Cult ending opens
+        await cdp.evalJS('window.__EH.stageFlag("core_delivered_to", "cult")');
+        await cdp.pressKey('KeyE', 'e', 80);
+        await sleep(200);
+        const opened = await readChoices(4);
         report.captures.nodeZero = await cdp.screenshot('09_node_zero_endings');
-        report.checks.push({ name: 'NODE ZERO Reachable & Endings Shown', ok: choiceCount >= 4, choiceCount });
+        report.checks.push({
+            name: 'NODE ZERO Reachable & Endings Shown',
+            ok: opened.length >= 4 && opened.some(t => t.includes('[Cult]')) && !opened.some(t => t.includes('[Resistance]')),
+            choiceCount: opened.length,
+        });
 
         // Select ending #1 -> capture Ending Epilogue!
         await cdp.pressKey('Digit1', '1', 80);

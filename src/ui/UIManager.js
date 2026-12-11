@@ -2,7 +2,7 @@
 // Event Horizon — Front-End UI Manager (Title Scene, HUD, Portrait
 // Dialogue, Pause, Schema Settings, World Map, Game Over & Endings)
 // ============================================================
-import { SETTINGS_SCHEMA } from '../config/constants.js';
+import { SETTINGS_SCHEMA, SHARD_GOAL } from '../config/constants.js';
 import { PORTRAITS } from '../lore/LoreData.js';
 import { getMapWaypointCoords } from '../world/WorldBlueprint.js';
 
@@ -70,6 +70,7 @@ export class UIManager {
             this.audio.unlock();
             this.audio.play('ui_click');
             this.controlsModal.classList.remove('hidden');
+            document.getElementById('controls-close')?.focus();
         });
         btnDeleteSave?.addEventListener('click', () => {
             this.audio.unlock();
@@ -94,28 +95,43 @@ export class UIManager {
         // Pause menu
         document.getElementById('pause-resume')?.addEventListener('click', () => { this.audio.play('ui_click'); this.setPaused(false); });
         document.getElementById('pause-save')?.addEventListener('click', () => {
-            this.state.save();
-            this.audio.play('save');
-            this.showToast('SYSTEM SAVED', 'Progress stored locally.', '#2ef2d6');
+            if (this.state.save()) {
+                this.audio.play('save');
+                this.showToast('SYSTEM SAVED', 'Progress stored locally.', '#2ef2d6');
+            } else {
+                this.audio.play('ui_click');
+                this.showToast('SAVE FAILED', 'This browser is blocking local storage, so progress cannot be kept.', '#ef4444');
+            }
         });
         document.getElementById('pause-settings')?.addEventListener('click', () => { this.audio.play('ui_click'); this.openSettings(); });
-        document.getElementById('pause-controls')?.addEventListener('click', () => { this.audio.play('ui_click'); this.controlsModal.classList.remove('hidden'); });
+        document.getElementById('pause-controls')?.addEventListener('click', () => { this.audio.play('ui_click'); this.controlsModal.classList.remove('hidden'); document.getElementById('controls-close')?.focus(); });
         document.getElementById('pause-exit')?.addEventListener('click', () => {
             this.state.save();
             this.audio.play('ui_click');
             this.showTitleScreen();
         });
 
-        document.getElementById('settings-close')?.addEventListener('click', () => { this.audio.play('ui_click'); this.settingsModal.classList.add('hidden'); });
-        document.getElementById('controls-close')?.addEventListener('click', () => { this.audio.play('ui_click'); this.controlsModal.classList.add('hidden'); });
+        document.getElementById('settings-close')?.addEventListener('click', () => { this.audio.play('ui_click'); this.settingsModal.classList.add('hidden'); this._refocusMenu(); });
+        document.getElementById('controls-close')?.addEventListener('click', () => { this.audio.play('ui_click'); this.controlsModal.classList.add('hidden'); this._refocusMenu(); });
         document.getElementById('worldmap-close')?.addEventListener('click', () => { this.audio.play('ui_click'); this.closeWorldMap(); });
 
-        // HUD quick buttons
-        document.getElementById('hud-btn-pda')?.addEventListener('click', () => this.pda.togglePDA());
-        document.getElementById('hud-btn-log')?.addEventListener('click', () => this.pda.toggleJournal());
-        document.getElementById('hud-btn-map')?.addEventListener('click', () => this.toggleWorldMap());
-        document.getElementById('hud-btn-pause')?.addEventListener('click', () => this.togglePause());
-        document.getElementById('hud-minimap-wrap')?.addEventListener('click', () => this.toggleWorldMap());
+        // HUD quick buttons: never keep keyboard focus (so Enter/Space stay game keys)
+        // and never open over a conversation or the pause menu.
+        const hudBtn = (id, fn) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('mousedown', (e) => e.preventDefault());
+            el.addEventListener('click', () => {
+                el.blur();
+                if (this.dialogue || this.paused || !this.endModal.classList.contains('hidden')) return;
+                fn();
+            });
+        };
+        hudBtn('hud-btn-pda', () => { this.closeWorldMap(); this.pda.togglePDA(); });
+        hudBtn('hud-btn-log', () => { this.closeWorldMap(); this.pda.toggleJournal(); });
+        hudBtn('hud-btn-map', () => this.toggleWorldMap());
+        hudBtn('hud-btn-pause', () => this.togglePause());
+        hudBtn('hud-minimap-wrap', () => this.toggleWorldMap());
 
         // Dialogue box click to finish typing / advance
         this.dialogueBox?.addEventListener('click', (e) => {
@@ -234,12 +250,13 @@ export class UIManager {
     openSettings() {
         this._buildSettingsForm();
         this.settingsModal.classList.remove('hidden');
+        document.getElementById('settings-close')?.focus();
     }
 
     togglePause() {
-        if (!this.inWorld) return;
-        if (!this.settingsModal.classList.contains('hidden')) { this.settingsModal.classList.add('hidden'); return; }
-        if (!this.controlsModal.classList.contains('hidden')) { this.controlsModal.classList.add('hidden'); return; }
+        if (!this.settingsModal.classList.contains('hidden')) { this.settingsModal.classList.add('hidden'); this._refocusMenu(); return; }
+        if (!this.controlsModal.classList.contains('hidden')) { this.controlsModal.classList.add('hidden'); this._refocusMenu(); return; }
+        if (!this.inWorld || !this.endModal.classList.contains('hidden')) return;
         if (!this.worldMapModal.classList.contains('hidden')) { this.closeWorldMap(); return; }
         if (this.pda.isOpen()) { this.pda.closeAll(); return; }
         this.setPaused(!this.paused);
@@ -249,6 +266,88 @@ export class UIManager {
         this.paused = flag;
         this.pauseModal.classList.toggle('hidden', !flag);
         if (flag) document.getElementById('pause-resume')?.focus();
+        else document.activeElement?.blur?.();
+    }
+
+    /** Pause when the player looks away (alt-tab, tab switch) so nothing hits them unseen. */
+    autoPause() {
+        if (this.inWorld && !this.isBlockingGameplay()) this.setPaused(true);
+    }
+
+    _refocusMenu() {
+        if (!this.inWorld) this.refreshTitleMenu();
+        else if (this.paused) document.getElementById('pause-resume')?.focus();
+    }
+
+    // --- Controller / keyboard menu navigation ---
+    _topMenuRoot() {
+        const visible = (el) => el && !el.classList.contains('hidden');
+        if (visible(this.settingsModal)) return this.settingsModal;
+        if (visible(this.controlsModal)) return this.controlsModal;
+        if (visible(this.endModal)) return this.endModal;
+        if (this.dialogue?.showingChoices) return document.getElementById('dlg-choices');
+        if (visible(this.worldMapModal)) return this.worldMapModal;
+        const pdaRoot = ['pda-modal', 'journal-modal'].map(id => document.getElementById(id)).find(visible);
+        if (pdaRoot) return pdaRoot;
+        if (this.paused) return this.pauseModal;
+        if (!this.inWorld && visible(this.titleScreen)) return this.titleScreen;
+        return null;
+    }
+
+    _menuFocusables(root) {
+        return [...root.querySelectorAll('button, input, select')].filter(el => !el.disabled && el.offsetParent !== null);
+    }
+
+    /** Moves focus through the topmost open menu. Returns false when no menu is open. */
+    navigateMenu(step) {
+        const root = this._topMenuRoot();
+        if (!root) return false;
+        const items = this._menuFocusables(root);
+        if (!items.length) return true;
+        const cur = items.indexOf(document.activeElement);
+        const next = cur === -1 ? (step > 0 ? 0 : items.length - 1) : (cur + step + items.length) % items.length;
+        items[next].focus();
+        this.audio.play('ui_hover');
+        return true;
+    }
+
+    /** Activates the focused menu control (controller A). Returns false when nothing was activated. */
+    activateFocusedMenuItem() {
+        const root = this._topMenuRoot();
+        const el = document.activeElement;
+        if (!root || !el || !root.contains(el) || el.offsetParent === null) return false;
+        if (el.tagName === 'BUTTON') { el.click(); return true; }
+        if (el.tagName === 'INPUT' && el.type === 'checkbox') {
+            el.checked = !el.checked;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+        }
+        return false;
+    }
+
+    /** Adjusts a focused slider or dropdown (controller D-pad left/right). */
+    adjustFocusedSetting(step) {
+        const el = document.activeElement;
+        if (!el || !this.settingsModal.contains(el)) return false;
+        if (el.tagName === 'INPUT' && el.type === 'range') {
+            const st = Number(el.step) || 0.05;
+            el.value = String(Math.min(Number(el.max), Math.max(Number(el.min), Number(el.value) + step * st)));
+        } else if (el.tagName === 'SELECT') {
+            el.selectedIndex = (el.selectedIndex + step + el.options.length) % el.options.length;
+        } else return false;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+    }
+
+    /** Controller B / back: closes the topmost layer. */
+    goBack() {
+        if (!this.settingsModal.classList.contains('hidden') || !this.controlsModal.classList.contains('hidden')) { this.togglePause(); return true; }
+        if (!this.endModal.classList.contains('hidden')) return true;
+        if (this.dialogue) { this.closeDialogue(); return true; }
+        if (!this.worldMapModal.classList.contains('hidden')) { this.closeWorldMap(); return true; }
+        if (this.pda.isOpen()) { this.pda.closeAll(); return true; }
+        if (this.paused) { this.setPaused(false); return true; }
+        return false;
     }
 
     toggleWorldMap() {
@@ -266,6 +365,10 @@ export class UIManager {
 
     closeWorldMap() {
         this.worldMapModal.classList.add('hidden');
+    }
+
+    isEndScreen() {
+        return !this.endModal.classList.contains('hidden');
     }
 
     isBlockingGameplay() {
@@ -290,8 +393,8 @@ export class UIManager {
             tickAccum: 0,
             showingChoices: false,
         };
-        this._renderDialogueHeader();
         this.dialogueBox.classList.remove('hidden');
+        this._renderDialogueHeader();
         document.body.classList.add('in-dialogue');
         this.audio.play('ui_click');
         this._renderDialogueLine();
@@ -305,9 +408,11 @@ export class UIManager {
             const p = PORTRAITS[this.dialogue.portrait] || PORTRAITS.hero;
             const sheetUrl = `./assets/art/portraits/${p.sheet}.png`;
             // Sheet is 384x288 (4x3 of 96x96); render crisp 96x96 inside portrait box!
+            // Cell size follows the box's rendered size (CSS shrinks it on narrow windows)
+            const cell = portEl.clientWidth || 96;
             portEl.style.backgroundImage = `url('${sheetUrl}')`;
-            portEl.style.backgroundPosition = `-${p.col * 96}px -${p.row * 96}px`;
-            portEl.style.backgroundSize = '384px 288px';
+            portEl.style.backgroundPosition = `-${p.col * cell}px -${p.row * cell}px`;
+            portEl.style.backgroundSize = `${cell * 4}px ${cell * 3}px`;
         }
     }
 
@@ -460,7 +565,7 @@ export class UIManager {
         setTxt('hud-hp-num', `${Math.ceil(pl.hp)}/${pl.maxHp}`);
         setTxt('hud-lvl', `LVL ${st.leveling.level}${st.leveling.points > 0 ? ' ★' : ''}`);
         setTxt('hud-scrap', `${st.scrap}`);
-        setTxt('hud-shards', `${st.collectibles.shards.length}/12`);
+        setTxt('hud-shards', `${st.getShardCount()}/${SHARD_GOAL}`);
 
         const hh = String(Math.floor(st.timeOfDay)).padStart(2, '0');
         const mm = String(Math.floor((st.timeOfDay % 1) * 60)).padStart(2, '0');
@@ -546,6 +651,7 @@ export class UIManager {
             </div>
         `;
         this.endModal.classList.remove('hidden');
+        (document.getElementById('go-load') || document.getElementById('go-restart'))?.focus();
         document.getElementById('go-load')?.addEventListener('click', () => { this.endModal.classList.add('hidden'); this.cb.onStartGame(true); });
         document.getElementById('go-restart')?.addEventListener('click', () => { this.endModal.classList.add('hidden'); this.cb.onStartGame(false); });
         document.getElementById('go-title')?.addEventListener('click', () => this.showTitleScreen());
@@ -564,7 +670,7 @@ export class UIManager {
                 <p class="end-prose">${text}</p>
                 <div class="end-stats">
                     <div><span>LEVEL</span><strong>${this.state.leveling.level}</strong></div>
-                    <div><span>SHARDS</span><strong>${this.state.collectibles.shards.length}/12</strong></div>
+                    <div><span>SHARDS</span><strong>${this.state.getShardCount()}/${SHARD_GOAL}</strong></div>
                     <div><span>ECHOES</span><strong>${this.state.collectibles.echoes.length}/20</strong></div>
                     <div><span>ALIGNMENT</span><strong>${this.state.getAlignmentTitle()}</strong></div>
                     <div><span>TIME</span><strong>${mins}m</strong></div>
@@ -576,6 +682,7 @@ export class UIManager {
             </div>
         `;
         this.endModal.classList.remove('hidden');
+        document.getElementById('end-ngplus')?.focus();
         this.audio.play('shard_collect');
         document.getElementById('end-ngplus')?.addEventListener('click', () => { this.endModal.classList.add('hidden'); this.cb.onStartGame(false); });
         document.getElementById('end-title')?.addEventListener('click', () => this.showTitleScreen());

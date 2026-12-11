@@ -285,7 +285,7 @@ export function generateAllMaps() {
     carveRoad(68, 74, 86, 36, 5.0);     // Compound North Ridge -> Ashfall South Gate
     carveRoad(94, 30, 145, 22, 3.0);    // Ashfall East Gate -> North Bridge
     carveRoad(145, 22, 224, 26, 4.5);   // North Bridge -> Heavenfall / Purple Heart / Node Zero
-    carveRoad(105, 93, 132, 72, 3.5);   // Nexus-7 North Gate -> Central Node South
+    carveRoad(105, 93, 116, 60, 3.5);   // Nexus-7 North Gate -> Central Node West Gate (the river owns the south gap)
     carveRoad(146, 61, 173, 72, 3.0);   // Central Node East Gate -> Iron Veil West Gate
     carveRoad(190, 72, 225, 90, 3.5);   // Iron Veil East Gate -> Spire Command West Gate
     carveRoad(190, 119, 182, 78, 4.0);  // Rust Haven North Gate -> Iron Veil South Gate

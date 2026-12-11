@@ -56,7 +56,7 @@ export function createEncounterEntity(kind, x, y, state, audio, helpers) {
                 text: () => ['*cough*... corrupted drone clipped my leg... spare a hand?'],
                 choices: () => {
                     const opts = [];
-                    if (state.stats.survival >= 1) opts.push({ text: '[Survival 1] Patch their wound with a field dressing.', effect: () => { state.addXP(65); state.addScrap(20); state.adjustRep('nomads', 15); finishEnc(); audio.play('heal'); return 'TRAVELER: "You saved my life... take these 20 Scrap coils, friend."'; } });
+                    if (state.stats.survival >= 2) opts.push({ text: '[Survival 2] Patch their wound with a field dressing.', effect: () => { state.addXP(65); state.addScrap(20); state.adjustRep('nomads', 15); finishEnc(); audio.play('heal'); return 'TRAVELER: "You saved my life... take these 20 Scrap coils, friend."'; } });
                     if (state.scrap >= 10) opts.push({ text: '[10 Scrap] Share med supplies.', effect: () => { state.spendScrap(10); state.addXP(45); state.adjustRep('nomads', 18); finishEnc(); return 'TRAVELER: "May the road reward your kindness."'; } });
                     opts.push({ text: 'I can’t spare anything.', effect: () => { state.adjustRep('nomads', -5); finishEnc(); return 'TRAVELER: "...then at least remember me."'; } });
                     return opts;
@@ -71,7 +71,7 @@ export function createEncounterEntity(kind, x, y, state, audio, helpers) {
                     const opts = [
                         { text: 'Listen respectfully to their hymn (+15 Cult, +25 XP)', effect: () => { state.adjustRep('cult', 15); state.adjustAlignment(3); state.addXP(25); finishEnc(); return 'MISSIONARY: "The Holy Network notes your patience, initiate."'; } },
                     ];
-                    if (state.stats.charisma >= 1) opts.push({ text: '[Charisma 1] "Your god is a fractured server farm." (+10 Resistance, -10 Cult)', effect: () => { state.adjustRep('cult', -10); state.adjustRep('resistance', 10); state.adjustAlignment(-3); state.addXP(35); finishEnc(); return 'MISSIONARY: "HERETIC! The Spire will remember your hubris!"'; } });
+                    if (state.stats.charisma >= 2) opts.push({ text: '[Charisma 2] "Your god is a fractured server farm." (+10 Resistance, -10 Cult)', effect: () => { state.adjustRep('cult', -10); state.adjustRep('resistance', 10); state.adjustAlignment(-3); state.addXP(35); finishEnc(); return 'MISSIONARY: "HERETIC! The Spire will remember your hubris!"'; } });
                     opts.push({ text: 'Walk on.', effect: () => null });
                     return opts;
                 },

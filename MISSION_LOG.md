@@ -3,7 +3,8 @@
 ## 1. Overview
 - **Stack:** Vanilla ES Modules + Native HTML5 Canvas 2D HD-Pixel-Art Engine + WebAudio API. Zero CDN dependencies and zero build step — static deployment directly from `.` (`netlify.toml`).
 - **Art Assets:** Cohesive 32-bit pixel-art atlases under `assets/art/` (terrain, walls, 18 bespoke 2.5D buildings & landmarks, outdoor props, walkable ground decals, 24 lived-in interior furniture props, 7 character sheets, enemies, wildlife, 24 dialogue portraits, and 16 item icons).
-- **Service Worker:** `sw.js` (`event-horizon-v42`) precaches all core scripts, styles, and art assets for offline play. Bump `CACHE_NAME` on future releases.
+- **Service Worker:** `sw.js` precaches all core scripts, styles, and art assets for offline play and serves same-origin requests network-first, so updates land on the next visit. `tools/package.mjs` stamps a content-hashed `CACHE_NAME` into the packaged copy, so no manual bump is needed.
+- **Packaging:** `node tools/package.mjs` copies only the shipped files into `dist/` (what `opengame.json` deploys); `opengame check . --build` runs it.
 
 ## 2. Architecture Map
 | Path | Role |
@@ -30,4 +31,5 @@
 | `src/ui/PDAManager.js` | Tabbed Field PDA (Pack & Cyberware, Stats & Factions, Echo Archive & Shards) + pinnable Quest Journal |
 | `src/ui/UIManager.js` | Title vista, HUD, portrait typewriter dialogue, pause/settings/field manual modals, Game Over & Victory Epilogue |
 | `tools/pixel_pipeline.py` & `tools/build_art.py` | Pixel-art atlas mastering pipeline and QA contact sheet generator |
-| `tools/verify_game.mjs` | Automated headless Chromium playtest and screenshot verification harness |
+| `tools/verify_game.mjs` | Automated headless Chromium playtest and screenshot verification harness (`node tools/verify_game.mjs . <outDir>`) |
+| `tools/package.mjs` | Release packager: shipped files only into `dist/`, hashed service-worker cache name, fails if a precached file is missing |

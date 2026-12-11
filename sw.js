@@ -1,7 +1,12 @@
 // ============================================================
 // Event Horizon — Service Worker (Offline Static Cache)
 // ============================================================
-const CACHE_NAME = 'event-horizon-v42';
+const CACHE_NAME = 'event-horizon-v43'; // tools/package.mjs stamps a content hash here for releases
+const NETWORK_TIMEOUT_MS = 4000;
+// After one request stalls, answer from the cache at once for a while instead of making
+// every later wave of module imports wait out its own timeout
+const STALL_MEMORY_MS = 15000;
+let stalledUntil = 0;
 
 const CORE_ASSETS = [
     './index.html',
@@ -75,29 +80,35 @@ self.addEventListener('fetch', (event) => {
     const req = event.request;
     if (req.method !== 'GET' || !req.url.startsWith('http')) return;
 
-    if (req.mode === 'navigate') {
-        event.respondWith(
-            fetch(req).then((res) => {
-                if (res && res.status === 200) {
-                    const copy = res.clone();
-                    caches.open(CACHE_NAME).then((c) => c.put(req, copy));
-                }
-                return res;
-            }).catch(() => caches.match('./index.html')),
-        );
-        return;
-    }
+    if (new URL(req.url).origin !== self.location.origin) return;
 
-    event.respondWith(
-        caches.match(req).then((cached) => {
-            const net = fetch(req).then((res) => {
-                if (res && res.status === 200) {
-                    const copy = res.clone();
-                    caches.open(CACHE_NAME).then((c) => c.put(req, copy));
-                }
-                return res;
-            }).catch(() => cached);
-            return cached || net;
-        }),
-    );
+    // Network-first for every same-origin file: an online player always runs one
+    // consistent release (ES modules are never mixed across versions), and the
+    // precache only answers when the network is unavailable.
+    // A connection that is up but stalled falls back to the precache after a few seconds;
+    // the network answer still refreshes the cache whenever it lands.
+    // The page itself is requested as "/" but precached as index.html
+    const fromCache = () => caches.match(req, { ignoreSearch: true })
+        .then((cached) => cached || (req.mode === 'navigate' ? caches.match('./index.html') : null))
+        .catch(() => null);
+    const network = fetch(req).then((res) => {
+        if (res && res.status === 200 && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
+        }
+        return res;
+    });
+    event.respondWith(new Promise((resolve) => {
+        let settled = false;
+        const settle = (res) => { if (!settled && res) { settled = true; resolve(res); } };
+        const wait = Date.now() < stalledUntil ? 0 : NETWORK_TIMEOUT_MS;
+        const timer = setTimeout(() => {
+            if (wait) stalledUntil = Date.now() + STALL_MEMORY_MS;
+            fromCache().then(settle);
+        }, wait);
+        network.then((res) => { clearTimeout(timer); stalledUntil = 0; settle(res); }, () => {
+            clearTimeout(timer);
+            fromCache().then((res) => settle(res || Response.error()));
+        });
+    }));
 });

@@ -2,7 +2,10 @@
 // Event Horizon — Master Configuration & Single Source of Truth
 // ============================================================
 
-export const GAME_VERSION = '1.0.0';
+export const GAME_VERSION = '1.1.0';
+
+// Singularity Shards needed for the true ending (13 exist across the continent)
+export const SHARD_GOAL = 12;
 export const TILE_PX = 32;            // Native logical pixels per ground tile
 export const SAVE_KEY = 'eventHorizonSave';
 export const LEGACY_SAVE_KEY = 'eventHorizonSaveV2';

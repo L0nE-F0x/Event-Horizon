@@ -21,6 +21,32 @@ export function isPointSolid(map, wx, wy, radius = 0.26) {
     return false;
 }
 
+/**
+ * Nearest standable spot to (x, y): searches outward ring by ring for a tile the
+ * player can stand on, so fast travel, barges and teleports never drop anyone
+ * into a river or inside a wall. Returns tile-centre coordinates.
+ */
+export function findSafeLanding(map, x, y, maxRadius = 10) {
+    if (!isPointSolid(map, x, y, 0.25)) return { x, y };
+    const cx = Math.floor(x), cy = Math.floor(y);
+    for (let r = 0; r <= maxRadius; r++) {
+        let best = null;
+        let bestD = Infinity;
+        for (let ty = cy - r; ty <= cy + r; ty++) {
+            for (let tx = cx - r; tx <= cx + r; tx++) {
+                if (Math.max(Math.abs(tx - cx), Math.abs(ty - cy)) !== r) continue;
+                if (tx < 1 || ty < 1 || tx >= map.width - 1 || ty >= map.height - 1) continue;
+                if (map.props[ty][tx] === PROP.DOOR) continue;
+                if (isPointSolid(map, tx + 0.5, ty + 0.5, 0.3)) continue;
+                const d = Math.hypot(tx - cx, ty - cy);
+                if (d < bestD) { bestD = d; best = { x: tx + 0.5, y: ty + 0.5 }; }
+            }
+        }
+        if (best) return best;
+    }
+    return { x: cx + 0.5, y: cy + 0.5 };
+}
+
 export function moveWithCollision(map, ent, dx, dy, radius = 0.26, allowCornerSlide = false) {
     let moved = false;
     if (dx !== 0) {
@@ -148,10 +174,11 @@ export class EntitySystem {
                     idHash: 77,
                     text: () => ['Watching your six, boss. My plasma rifle’s ready whenever hostiles show up.'],
                     choices: () => [
-                        { text: 'Head back to camp for now. (Dismiss)', effect: () => { this.state.setCompanion(null); this.syncCompanion(false); return 'ROOK: "Copy that. I’ll be back at the south campfire whenever you need backup."'; } },
+                        { text: 'Head back to camp for now. (Dismiss)', effect: () => { this.state.setCompanion(null); this.syncCompanion(false); this._restoreCampRook(); return 'ROOK: "Copy that. I’ll be back at the south campfire whenever you need backup."'; } },
                         { text: 'Stay on my flank.', effect: () => null },
                     ],
                 };
+                snapToPlayer = true; // Fresh companion always starts on a clear tile
             }
             if (snapToPlayer) {
                 const map = this.maps[this.state.currentMap];
@@ -171,6 +198,11 @@ export class EntitySystem {
         } else {
             this.companion = null;
         }
+    }
+
+    _restoreCampRook() {
+        const campRook = (this.npcsByMap[this.state.currentMap] || []).find(n => n.id === 'rook');
+        if (campRook && !this.activeNPCs.includes(campRook)) this.activeNPCs.push(campRook);
     }
 
     *allRenderable() {
@@ -221,11 +253,11 @@ export class EntitySystem {
     }
 
     findNearestInteractable(player, map, radius = 1.65) {
-        // 1. Check NPCs & Companion first
+        // 1. NPCs first (the companion is handled last: he trails right behind the
+        //    player, so he must never shadow the shard, crate or door in front of them)
         let best = null;
         let bestDist = radius;
-        const candidates = this.companion ? [...this.activeNPCs, this.companion] : this.activeNPCs;
-        for (const npc of candidates) {
+        for (const npc of this.activeNPCs) {
             if (npc.dead || npc.hidden) continue;
             const d = Math.hypot(npc.x - player.x, npc.y - player.y);
             if (d < bestDist) {
@@ -236,7 +268,16 @@ export class EntitySystem {
             }
         }
         if (best) return best;
+        const propHit = this._findInteractableProp(player, map);
+        if (propHit) return propHit;
+        const c = this.companion;
+        if (c && Math.hypot(c.x - player.x, c.y - player.y) < radius) {
+            return { kind: 'npc', entity: c, x: c.x, y: c.y, label: c.name };
+        }
+        return null;
+    }
 
+    _findInteractableProp(player, map) {
         // 2. Probe tile ahead and under player for pickups/props/doors
         const dirOff = {
             up: [0, -0.78], down: [0, 0.78], left: [-0.78, 0], right: [0.78, 0],
@@ -342,7 +383,9 @@ export class EntitySystem {
             if (npc.isHostile) {
                 const dist = Math.hypot(pl.x - npc.x, pl.y - npc.y);
                 const playerSafe = !map.isInterior && isInSafeZone(pl.x, pl.y);
-                if (!playerSafe && dist < 9.5) {
+                if (npc.provokedTimer > 0) npc.provokedTimer -= dt;
+                // Safe zones calm hostiles, unless the player opened fire on them from inside one
+                if ((!playerSafe || npc.provokedTimer > 0) && dist < 9.5) {
                     npc.aggro = true;
                     activeCombatants++;
                     combat.updateHostileAI(npc, pl, dt, map);
@@ -356,10 +399,16 @@ export class EntitySystem {
 
             // Friendly wanderers stroll gently near their anchor point
             if (npc.isWanderer) {
+                if (npc._homeX === undefined) { npc._homeX = npc.x; npc._homeY = npc.y; }
                 npc._wTimer = (npc._wTimer || 0) - dt;
+                const hx = npc._homeX - npc.x, hy = npc._homeY - npc.y;
+                const homeDist = Math.hypot(hx, hy);
                 if (npc._wTimer <= 0) {
                     npc._wTimer = 1.6 + Math.random() * 2.5;
-                    if (Math.random() < 0.45) {
+                    if (homeDist > 3.5) {
+                        // Drifted too far: stroll back toward home
+                        npc._wx = hx / homeDist; npc._wy = hy / homeDist;
+                    } else if (Math.random() < 0.45) {
                         npc._wx = 0; npc._wy = 0;
                     } else {
                         const ang = Math.random() * Math.PI * 2;
@@ -370,6 +419,8 @@ export class EntitySystem {
                 if (npc._wx || npc._wy) {
                     const spd = 1.15 * dt;
                     npc.moving = moveWithCollision(map, npc, npc._wx * spd, npc._wy * spd, 0.25);
+                    // Bumped into something: pause instead of walking on the spot
+                    if (!npc.moving) { npc._wx = 0; npc._wy = 0; }
                     npc.animTime += dt;
                     npc.dir = Math.abs(npc._wx) > Math.abs(npc._wy) ? (npc._wx > 0 ? 'right' : 'left') : (npc._wy > 0 ? 'down' : 'up');
                 } else {
@@ -417,8 +468,15 @@ export class EntitySystem {
             c.moving = moveWithCollision(map, c, nx * spd, ny * spd, 0.24);
             c.animTime += dt;
             c.dir = Math.abs(nx) > Math.abs(ny) ? (nx > 0 ? 'right' : 'left') : (ny > 0 ? 'down' : 'up');
+            // Pinned behind a wall while the player walks away: regroup beside them
+            c._stuckTime = c.moving ? 0 : (c._stuckTime || 0) + dt;
+            if (c._stuckTime > 1.2 && dist > 2.5) {
+                c._stuckTime = 0;
+                this.syncCompanion(true);
+            }
         } else {
             c.moving = false;
+            c._stuckTime = 0;
         }
 
         // Rook automatically fires covering plasma bursts at nearby aggro'd enemies!
@@ -568,7 +626,8 @@ export class EntitySystem {
 
             if (ent.isHostile) {
                 this.audio.play('encounter_alert');
-                this.ui.showToast?.('HOSTILE DETECTED', `${ent.name} nearby! [Click/F] Fight or [E] Negotiate`, '#ef4444');
+                const canTalk = typeof ent.choices === 'function' ? (ent.choices() || []).length > 0 : !!ent.choices?.length;
+                this.ui.showToast?.('HOSTILE DETECTED', canTalk ? `${ent.name} nearby! [Click/F] Fight or [E] Negotiate` : `${ent.name} nearby! [Click/F] Fight or [Shift] Dash clear`, '#ef4444');
             } else {
                 this.ui.showToast?.('SIGNAL NEARBY', `${ent.name} spotted ahead`, '#2ef2d6');
             }

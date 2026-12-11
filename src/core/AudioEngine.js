@@ -28,6 +28,10 @@ export class AudioEngine {
         this.volumes.sfx = Number.isFinite(settings.sfxVolume) ? settings.sfxVolume : 0.8;
         this.volumes.ui = Math.min(1, this.volumes.sfx * 0.9);
         this._syncGains();
+        // Unmuting must bring sound back right away, even if the context was suspended meanwhile
+        if (this.ctx && !this.muted && !document.hidden && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+        }
     }
 
     unlock() {
@@ -252,6 +256,10 @@ export class AudioEngine {
     }
 
     _startMusicSequencer(zone) {
+        const wantKey = zone === 'indoor_anomaly' ? 'anomaly' : zone;
+        // Same progression already playing (e.g. only the weather changed): keep the bar going
+        if (this.musicTimer && this._musicZoneKey === wantKey) return;
+        this._musicZoneKey = wantKey;
         if (this.musicTimer) {
             clearInterval(this.musicTimer);
             this.musicTimer = null;
@@ -295,18 +303,42 @@ export class AudioEngine {
             this.musicStep++;
         };
 
-        playBar();
-        this.musicTimer = setInterval(playBar, 3500);
+        // Let the bar that is already sounding finish before the new progression starts
+        const wait = Math.max(0, (this._nextBarAt || 0) - performance.now());
+        const start = () => {
+            playBar();
+            this._nextBarAt = performance.now() + 3500;
+            this.musicTimer = setInterval(() => { playBar(); this._nextBarAt = performance.now() + 3500; }, 3500);
+        };
+        if (wait > 50) {
+            this.musicTimer = setTimeout(() => { this.musicTimer = null; start(); }, Math.min(wait, 3500));
+        } else {
+            start();
+        }
     }
 
     stopAmbient() {
-        for (const node of this.ambientNodes) {
+        // Fade the outgoing bed instead of cutting it (a hard stop clicks)
+        const nodes = this.ambientNodes;
+        this.ambientNodes = [];
+        if (!nodes.length) return;
+        const t = this.ctx ? this.ctx.currentTime : 0;
+        for (const node of nodes) {
             try {
-                if (typeof node.stop === 'function') node.stop();
-                node.disconnect();
+                if (node.gain) {
+                    node.gain.cancelScheduledValues(t);
+                    node.gain.setValueAtTime(Math.max(0.0001, node.gain.value), t);
+                    node.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+                } else if (typeof node.stop === 'function') {
+                    node.stop(t + 0.65);
+                }
             } catch (_) {}
         }
-        this.ambientNodes = [];
+        setTimeout(() => {
+            for (const node of nodes) {
+                try { node.disconnect(); } catch (_) {}
+            }
+        }, 800);
     }
 
     playFootstep(surface = 'dirt') {

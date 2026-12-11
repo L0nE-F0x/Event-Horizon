@@ -151,9 +151,10 @@ export const ICON_ATLAS = {
     bar:           [1, 3],
     implant:       [2, 3],
     pass:          [3, 3],
-    filter:        [2, 1],
-    booster:       [3, 3],
-    echo_log:      [3, 3],
+    // Items without a cell of their own borrow the closest-looking one
+    filter:        [3, 0], // gear case — never the EMP grenade, which it sat beside in the pack
+    booster:       [2, 3], // circuit chip
+    echo_log:      [3, 3], // datapad
 };
 
 // sprites_enemies.png: 4 cols x 3 rows (64x64 each) -> 2 frames per creature
@@ -212,19 +213,39 @@ export class Renderer {
         this.viewW = window.innerWidth;
         this.viewH = window.innerHeight;
         this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-        this.canvas.width = Math.max(1, Math.round(this.viewW * this.dpr));
-        this.canvas.height = Math.max(1, Math.round(this.viewH * this.dpr));
+        const cw = Math.max(1, Math.round(this.viewW * this.dpr));
+        const ch = Math.max(1, Math.round(this.viewH * this.dpr));
+        // Reallocating the backing store is expensive: only do it when the size really changed
+        // (settings changes call resize too, e.g. on every tick of a volume slider)
+        if (this.canvas.width !== cw || this.canvas.height !== ch) {
+            this.canvas.width = cw;
+            this.canvas.height = ch;
+        }
         this.canvas.style.width = `${this.viewW}px`;
         this.canvas.style.height = `${this.viewH}px`;
 
-        if (zoomMode === '2x') this.zoom = 2;
-        else if (zoomMode === '3x') this.zoom = 3;
+        // Pixel scale is chosen in whole DEVICE pixels per art pixel, so every art pixel is
+        // drawn the same size and nothing crawls while the camera moves.
+        const devW = this.viewW * this.dpr;
+        const devH = this.viewH * this.dpr;
+        let scale;
+        if (zoomMode === '2x') scale = Math.max(1, Math.round(2 * this.dpr));
+        else if (zoomMode === '3x') scale = Math.max(1, Math.round(3 * this.dpr));
         else {
-            // Auto pixel-perfect integer zoom based on viewport size
-            if (this.viewW < 840 || this.viewH < 500) this.zoom = 1.5;
-            else if (this.viewW >= 1800) this.zoom = 2.5;
-            else this.zoom = 2;
+            // Frame about 640 art pixels across and at least 320 down (20 x 10 tiles): 2x at 720p,
+            // 3x at 1080p, 4x at 1440p. The height target sits under 16:9 because browser chrome
+            // makes real windows shorter. Between sizes, round to the nearest whole scale,
+            // leaning towards showing more world.
+            const ideal = Math.min(devW / 640, devH / 320);
+            scale = Math.max(1, Math.round(ideal - 0.05));
+            // Never below the 1.5x (CSS) floor small windows always had, or portrait phones (where
+            // width is the short side) would shrink the world to a third. Phones are dpr >= 2, so
+            // the floor stays whole device pixels there; only small dpr-1 windows go fractional.
+            const floor = 1.5 * this.dpr;
+            if (scale < floor) scale = this.dpr >= 2 ? Math.ceil(floor - 0.01) : floor;
         }
+        this.pixelScale = scale;
+        this.zoom = scale / this.dpr;
         this.tileScreenPx = TILE_PX * this.zoom;
     }
 
@@ -279,8 +300,8 @@ export class Renderer {
         const cached = this.chunkCache.get(key);
         if (cached) return cached;
 
-        // Cap cache size to keep GPU/tab memory small
-        if (this.chunkCache.size > 56) {
+        // Cap cache size to keep GPU/tab memory small (a view needs at most ~12 chunks)
+        if (this.chunkCache.size > 28) {
             const firstKey = this.chunkCache.keys().next().value;
             this.chunkCache.delete(firstKey);
         }
@@ -444,9 +465,11 @@ export class Renderer {
             shakeY = Math.cos(this.time * 53.7) * s2;
         }
 
-        const camX = this.camX + shakeX / this.tileScreenPx;
-        const camY = this.camY + shakeY / this.tileScreenPx;
         const tsp = this.tileScreenPx;
+        // Snap the camera to the pixel grid once, so ground, props and actors all round
+        // the same way and never shimmer against each other while the camera eases
+        const camX = Math.round((this.camX + shakeX / tsp) * tsp) / tsp;
+        const camY = Math.round((this.camY + shakeY / tsp) * tsp) / tsp;
         const halfW = this.viewW * 0.5;
         const halfH = this.viewH * 0.5;
 
@@ -528,17 +551,23 @@ export class Renderer {
                 if (b.isPassThrough) {
                     const nyScreen = Math.round((b.y - camY) * tsp + halfH);
                     const nGlow = def.northGlow || [46, 242, 214];
-                    ctx.fillStyle = `rgba(${nGlow[0]}, ${nGlow[1]}, ${nGlow[2]}, ${(0.24 + 0.08 * Math.sin(this.time * 3.2)).toFixed(3)})`;
-                    ctx.fillRect(txScreen - Math.round(tsp * 0.65), nyScreen - Math.round(6 * this.zoom), Math.round(tsp * 1.3), Math.round(9 * this.zoom));
-                    // Animated cyan down-chevron pointing straight into the north airlock!
-                    const bob = Math.sin(this.time * 4.0) * 2.5 * this.zoom;
-                    ctx.fillStyle = 'rgba(46, 242, 214, 0.88)';
-                    ctx.beginPath();
-                    ctx.moveTo(txScreen - 6 * this.zoom, nyScreen - 12 * this.zoom + bob);
-                    ctx.lineTo(txScreen + 6 * this.zoom, nyScreen - 12 * this.zoom + bob);
-                    ctx.lineTo(txScreen, nyScreen - 5 * this.zoom + bob);
-                    ctx.closePath();
-                    ctx.fill();
+                    // Queued just after the building itself: drawn first, the roof covered it completely
+                    queue.push({
+                        sortY: footY - 0.04,
+                        draw: () => {
+                            ctx.fillStyle = `rgba(${nGlow[0]}, ${nGlow[1]}, ${nGlow[2]}, ${(0.24 + 0.08 * Math.sin(this.time * 3.2)).toFixed(3)})`;
+                            ctx.fillRect(txScreen - Math.round(tsp * 0.65), nyScreen - Math.round(6 * this.zoom), Math.round(tsp * 1.3), Math.round(9 * this.zoom));
+                            // Animated cyan down-chevron pointing straight into the north airlock
+                            const bob = Math.sin(this.time * 4.0) * 2.5 * this.zoom;
+                            ctx.fillStyle = 'rgba(46, 242, 214, 0.88)';
+                            ctx.beginPath();
+                            ctx.moveTo(txScreen - 6 * this.zoom, nyScreen - 12 * this.zoom + bob);
+                            ctx.lineTo(txScreen + 6 * this.zoom, nyScreen - 12 * this.zoom + bob);
+                            ctx.lineTo(txScreen, nyScreen - 5 * this.zoom + bob);
+                            ctx.closePath();
+                            ctx.fill();
+                        },
+                    });
                     this.lighting.addLight(txScreen, nyScreen - tsp * 0.15, tsp * 3.4, nGlow[0], nGlow[1], nGlow[2], 0.82);
                 }
 
