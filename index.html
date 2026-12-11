@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#070a12">
+    <meta name="description" content="Event Horizon — A top-down cyberpunk wasteland pixel-art RPG. 5 factions, 42 sectors, real-time combat, companions, and 8 endings.">
+
+    <meta property="og:title" content="Event Horizon — A Singularity Pixel-Art RPG">
+    <meta property="og:description" content="Top-down cyberpunk wasteland pixel-art RPG featuring 5 factions, 42 sectors, real-time tactical combat, companions, and 8 endings.">
+    <meta property="og:image" content="./assets/icons/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:type" content="website">
+    <meta name="twitter:card" content="summary_large_image">
+
+    <title>Event Horizon — A Singularity RPG</title>
+
+    <link rel="manifest" href="./manifest.json">
+    <link rel="icon" type="image/png" sizes="32x32" href="./assets/icons/favicon-32x32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="./assets/icons/favicon-16x16.png">
+    <link rel="shortcut icon" href="./assets/icons/favicon.ico">
+    <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/apple-touch-icon.png">
+    <link rel="stylesheet" href="./styles/main.css">
+</head>
+<body>
+    <!-- LIVE PIXEL-ART WORLD CANVAS -->
+    <canvas id="game-canvas" aria-label="Event Horizon Game World"></canvas>
+
+    <!-- HONEST ASSET PRELOADER VEIL -->
+    <div id="boot-veil">
+        <div class="boot-box">
+            <div class="boot-title">EVENT HORIZON</div>
+            <div class="boot-bar-bg"><div id="boot-bar-fill"></div></div>
+            <div id="boot-pct">0% • INITIALIZING</div>
+        </div>
+    </div>
+
+    <!-- TITLE SCREEN (NANO BANANA 3 KEY ART VISTA) -->
+    <section id="title-screen" aria-label="Main Menu">
+        <img class="title-backdrop" src="./assets/art/title_scene.webp" alt="Event Horizon wasteland skyline and Singularity Spire">
+        <canvas id="title-fx-canvas"></canvas>
+        <div class="title-scrim"></div>
+        <div class="title-content">
+            <div class="title-sigil">SECTOR-04 • SINGULARITY RPG</div>
+            <h1 class="game-title">EVENT<br>HORIZON</h1>
+            <div class="title-tagline">THE SINGULARITY AWAITS</div>
+            <div class="title-rule"></div>
+            <div class="title-menu-stack">
+                <button id="btn-continue" class="menu-btn hidden">▸ CONTINUE JOURNEY</button>
+                <button id="btn-new-game" class="menu-btn">▸ ENTER WASTELAND</button>
+                <button id="btn-title-settings" class="menu-btn menu-btn-secondary">SETTINGS & ACCESSIBILITY</button>
+                <button id="btn-title-controls" class="menu-btn menu-btn-secondary">FIELD MANUAL & CONTROLS</button>
+                <button id="btn-delete-save" class="menu-btn menu-btn-danger hidden">PURGE SAVE DATA</button>
+            </div>
+            <div class="title-meta">5 FACTIONS • 42 SECTORS • 8 ENDINGS • OFFLINE READY</div>
+        </div>
+    </section>
+
+    <!-- IN-GAME HUD -->
+    <div id="hud-layer" class="hidden">
+        <div id="hud-vitals">
+            <div class="hud-avatar-wrap" aria-hidden="true">
+                <span id="hud-lvl">LVL 1</span>
+            </div>
+            <div class="hud-bars">
+                <div class="hud-bar-row">
+                    <span class="hud-lbl">HP</span>
+                    <div class="hud-track"><div id="bar-hp" class="hud-fill"></div></div>
+                    <span id="hud-hp-num" class="hud-num">100/100</span>
+                </div>
+                <div class="hud-bar-row">
+                    <span class="hud-lbl">DASH</span>
+                    <div class="hud-track"><div id="bar-stam" class="hud-fill stam"></div></div>
+                    <span class="hud-num" style="color:#94a3b8">SHIFT</span>
+                </div>
+                <div class="hud-bar-row">
+                    <span class="hud-lbl">FOOD</span>
+                    <div class="hud-track"><div id="bar-food" class="hud-fill"></div></div>
+                    <span class="hud-lbl" style="width:28px;text-align:right">REST</span>
+                    <div class="hud-track"><div id="bar-rest" class="hud-fill"></div></div>
+                </div>
+                <div class="hud-bar-row">
+                    <span class="hud-lbl">XP</span>
+                    <div class="hud-track"><div id="bar-xp" class="hud-fill xp"></div></div>
+                </div>
+                <div class="hud-sub-row">
+                    <span>SCRAP: <strong id="hud-scrap">15</strong></span>
+                    <span class="shards">SHARDS: <strong id="hud-shards">0/12</strong></span>
+                </div>
+            </div>
+        </div>
+
+        <div id="hud-top-center">
+            <div id="hud-location">HABITATION POD 04 • DAY 1 • 08:00</div>
+            <div id="hud-objective">The Alignment: Check your terminal and step outside.</div>
+        </div>
+
+        <div id="fps-badge" class="hidden">60 FPS</div>
+
+        <div id="hud-minimap-wrap" title="Click or press M for Full World Map">
+            <canvas id="hud-minimap" width="140" height="140"></canvas>
+            <span class="minimap-tag">MAP [M]</span>
+        </div>
+
+        <div id="hud-action-bar">
+            <div class="hud-combat-hint">
+                <span><strong>[CLICK/F]</strong> FIRE</span>
+                <span><strong>[SHIFT]</strong> DASH</span>
+                <span><strong>[Q]</strong> <span id="hud-gadget-label">RATION</span></span>
+            </div>
+            <button id="hud-btn-pda" class="hud-pill-btn"><span class="k">[I]</span>PDA</button>
+            <button id="hud-btn-log" class="hud-pill-btn"><span class="k">[J]</span>QUESTS</button>
+            <button id="hud-btn-map" class="hud-pill-btn"><span class="k">[M]</span>MAP</button>
+            <button id="hud-btn-pause" class="hud-pill-btn"><span class="k">[P]</span>MENU</button>
+        </div>
+    </div>
+
+    <!-- DAMAGE EDGE VIGNETTE & TOAST STACK -->
+    <div id="hurt-vignette"></div>
+    <div id="toast-stack" aria-live="polite"></div>
+
+    <!-- PORTRAIT DIALOGUE BOX -->
+    <div id="dialogue-box" class="hidden" role="dialog" aria-label="Character Dialogue">
+        <div id="dlg-portrait"></div>
+        <div class="dlg-main">
+            <div class="dlg-top">
+                <span id="dlg-speaker">SPEAKER</span>
+                <span id="dlg-prompt">[E / CLICK] CONTINUE</span>
+            </div>
+            <div id="dlg-text"></div>
+            <div id="dlg-choices" class="hidden"></div>
+        </div>
+    </div>
+
+    <!-- TABBED PDA MODAL -->
+    <div id="pda-modal" class="modal-backdrop hidden" role="dialog" aria-label="Personal Data Assistant">
+        <div class="modal-panel">
+            <div class="modal-head">
+                <h2>FIELD PDA // SYSTEM</h2>
+                <span id="pda-meta" class="modal-sub">DAY 1 • 08:00</span>
+                <button id="pda-close" class="menu-btn small-btn">CLOSE [I]</button>
+            </div>
+            <div class="pda-tabs">
+                <button class="pda-tab-btn active" data-tab="items">PACK & CYBERWARE</button>
+                <button class="pda-tab-btn" data-tab="stats">STATS & FACTIONS</button>
+                <button class="pda-tab-btn" data-tab="archive">ECHO ARCHIVE & SHARDS</button>
+            </div>
+            <div id="pda-body" class="modal-content"></div>
+        </div>
+    </div>
+
+    <!-- QUEST JOURNAL MODAL -->
+    <div id="journal-modal" class="modal-backdrop hidden" role="dialog" aria-label="Quest Journal">
+        <div class="modal-panel narrow" style="width:min(600px,92vw)">
+            <div class="modal-head">
+                <h2>QUEST LOG</h2>
+                <span class="modal-sub">PIN ANY MISSION TO COMPASS</span>
+                <button id="journal-close" class="menu-btn small-btn">CLOSE [J]</button>
+            </div>
+            <div id="journal-list" class="modal-content"></div>
+        </div>
+    </div>
+
+    <!-- FULL WORLD MAP MODAL -->
+    <div id="worldmap-modal" class="modal-backdrop hidden" role="dialog" aria-label="Continental Map">
+        <div class="modal-panel wide">
+            <div class="modal-head">
+                <h2>CONTINENTAL SURVEY MAP</h2>
+                <span class="modal-sub">260×180 SECTOR GRID</span>
+                <button id="worldmap-close" class="menu-btn small-btn">CLOSE [M]</button>
+            </div>
+            <div class="worldmap-body">
+                <canvas id="worldmap-canvas"></canvas>
+            </div>
+            <div class="worldmap-legend">
+                <span style="color:#2ef2d6;">● You</span>
+                <span style="color:#f5b942;">● Settlement / Vault</span>
+                <span style="color:#99f6e4;">◆ Wasteland POI</span>
+                <span style="color:#e879f9;">◆ Node Zero</span>
+                <span style="color:#38bdf8;">■ River Dock</span>
+                <span style="color:#f5b942;">○ Tracked Quest</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- PAUSE MENU MODAL -->
+    <div id="pause-modal" class="modal-backdrop hidden" role="dialog" aria-label="Pause Menu">
+        <div class="modal-panel narrow">
+            <div class="modal-head">
+                <h2>SYSTEM PAUSED</h2>
+                <span class="modal-sub">ESC / P</span>
+            </div>
+            <div class="modal-content pause-stack">
+                <button id="pause-resume" class="menu-btn">▸ RESUME</button>
+                <button id="pause-save" class="menu-btn menu-btn-secondary">SAVE PROGRESS</button>
+                <button id="pause-settings" class="menu-btn menu-btn-secondary">SETTINGS & AUDIO</button>
+                <button id="pause-controls" class="menu-btn menu-btn-secondary">FIELD MANUAL & CONTROLS</button>
+                <button id="pause-exit" class="menu-btn menu-btn-danger">SAVE & EXIT TO TITLE</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- SETTINGS MODAL (Built from Single Typed Schema) -->
+    <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-label="Settings">
+        <div class="modal-panel narrow" style="width:min(540px,92vw)">
+            <div class="modal-head">
+                <h2>SETTINGS & ACCESSIBILITY</h2>
+                <button id="settings-close" class="menu-btn small-btn">DONE</button>
+            </div>
+            <div id="settings-form" class="modal-content"></div>
+        </div>
+    </div>
+
+    <!-- FIELD MANUAL / CONTROLS MODAL -->
+    <div id="controls-modal" class="modal-backdrop hidden" role="dialog" aria-label="Controls">
+        <div class="modal-panel narrow" style="width:min(620px,92vw)">
+            <div class="modal-head">
+                <h2>FIELD MANUAL</h2>
+                <button id="controls-close" class="menu-btn small-btn">CLOSE</button>
+            </div>
+            <div class="modal-content">
+                <div class="controls-grid">
+                    <div class="ctrl-row"><kbd>W A S D</kbd> / Arrows — 8-Dir Move</div>
+                    <div class="ctrl-row"><kbd>E</kbd> / <kbd>SPACE</kbd> — Interact / Talk</div>
+                    <div class="ctrl-row"><kbd>CLICK</kbd> / <kbd>F</kbd> — Plasma / Energy Blade</div>
+                    <div class="ctrl-row"><kbd>SHIFT</kbd> / <kbd>RMB</kbd> — Cyber-Dash (i-frames)</div>
+                    <div class="ctrl-row"><kbd>Q</kbd> — Quick EMP / Frag / Stim / Eat</div>
+                    <div class="ctrl-row"><kbd>I</kbd> — Field PDA (Pack, Stats, Archive)</div>
+                    <div class="ctrl-row"><kbd>J</kbd> — Quest Journal & Compass Pin</div>
+                    <div class="ctrl-row"><kbd>M</kbd> — Full Continental World Map</div>
+                    <div class="ctrl-row"><kbd>H</kbd> — Toggle Zero-HUD Photo Mode</div>
+                    <div class="ctrl-row"><kbd>P</kbd> / <kbd>ESC</kbd> — Pause Menu</div>
+                </div>
+                <p style="margin-top:14px;font-size:0.82rem;color:#9bb1c4;line-height:1.55;">
+                    <strong>SURVIVAL TIP:</strong> Most wasteland patrols can be fought in real-time OR talked down by pressing <strong>E</strong> up close for RPG skill checks. Recruit <strong>Rook</strong> at the campfire south of the Compound for plasma cover fire, gather <strong>Singularity Shards</strong> across the continent, and confront <strong>NODE ZERO</strong> in the far northeast Anomaly Zone to unlock one of 8 endings.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- GAME OVER / VICTORY EPILOGUE MODAL -->
+    <div id="end-modal" class="modal-backdrop hidden" role="dialog" aria-label="Run Outcome"></div>
+
+    <!-- MOBILE TOUCH CONTROLS -->
+    <div id="touch-controls">
+        <div id="touch-joystick"><div id="touch-thumb"></div></div>
+        <div class="touch-btns">
+            <button id="touch-btn-interact" class="touch-act">TALK</button>
+            <button id="touch-btn-attack" class="touch-act">FIRE</button>
+            <button id="touch-btn-dash" class="touch-act">DASH</button>
+            <button id="touch-btn-gadget" class="touch-act">ITEM</button>
+        </div>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').then(r => r.update()).catch(() => {});
+            });
+        }
+    </script>
+</body>
+</html>

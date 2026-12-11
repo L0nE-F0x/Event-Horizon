@@ -1,0 +1,20 @@
+{
+    "name": "Event Horizon — A Singularity Pixel-Art RPG",
+    "short_name": "Event Horizon",
+    "description": "Top-down cyberpunk wasteland pixel-art RPG featuring 5 factions, 42 sectors, real-time combat, companions, and 8 endings.",
+    "start_url": ".",
+    "scope": ".",
+    "id": "event-horizon-rpg",
+    "display": "fullscreen",
+    "background_color": "#070a12",
+    "theme_color": "#070a12",
+    "categories": ["games", "entertainment"],
+    "icons": [
+        { "src": "assets/icons/icon-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+        { "src": "assets/icons/icon-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+        { "src": "assets/icons/icon-192x192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+        { "src": "assets/icons/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+        { "src": "assets/icons/favicon-32x32.png", "sizes": "32x32", "type": "image/png" },
+        { "src": "assets/icons/favicon-16x16.png", "sizes": "16x16", "type": "image/png" }
+    ]
+}
