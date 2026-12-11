@@ -1,15 +1,19 @@
 {
   "$schema": "https://opengame.io/schema/opengame.json",
   "title": "Event Horizon",
-  "tagline": "auto",
-  "description": "auto",
-  "genre": "auto",
+  "description": "You wake in a ruined continent and travel through desert, swamp and anomaly zones. Fight corp drones and mutants with plasma or a blade, talk down patrols with skill checks, and collect Singularity Shards to unlock one of eight endings. Played alone with keyboard, mouse or gamepad.",
+  "tagline": "A pixel-art wasteland where you fight, talk and scavenge across a ruined continent.",
+  "genre": "action-adventure",
   "kind": "game",
   "build": {
     "command": "node tools/package.mjs",
     "output": "dist"
   },
-  "controls": "auto",
+  "controls": [
+    "keyboard",
+    "mouse",
+    "gamepad"
+  ],
   "players": {
     "mode": "single"
   }

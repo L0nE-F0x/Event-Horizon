@@ -8,3 +8,4 @@ __pycache__/
 .opengame/
 tools/audio/raw/
 verify_out/
+.opengame/
