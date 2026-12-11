@@ -589,7 +589,9 @@ class EventHorizonApp {
         const b = getWorldBiome(this.state.player.x, this.state.player.y);
         if (b === 'anomaly') return 'anomaly';
         if (b === 'city') return 'city';
-        return 'outdoor';
+        // Each wild biome has its own recorded music and ambience (the synth treats them alike)
+        if (b === 'desert' || b === 'swamp' || b === 'forest') return b;
+        return 'wild';
     }
 
     _getSurfaceSound(map, wx, wy) {
@@ -844,6 +846,7 @@ class EventHorizonApp {
             version: GAME_VERSION,
             getState: () => ({
                 phase: !this.ui.inWorld ? 'title' : (this.ui.paused ? 'paused' : (this.ui.dialogue ? 'dialogue' : 'play')),
+                audio: this.audio.debugState(),
                 currentMap: this.state.currentMap,
                 mapName: this.currentMap()?.name,
                 player: { ...this.state.player },

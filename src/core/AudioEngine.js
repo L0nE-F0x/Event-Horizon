@@ -3,6 +3,31 @@
 // Master Compressor/Limiter Chain + Separate Volume/Duck Buses
 // ============================================================
 
+// Recorded audio generated with ElevenLabs (assets/audio/, built by tools/generate_audio.mjs).
+// Anything missing or unplayable (an offline first visit, a decode failure) falls back to
+// the synth below, so the game never goes silent and never needs the network to start.
+const AUDIO_BASE = './assets/audio/';
+// Mix on top of each file's own loudness target (see TARGET in tools/generate_audio.mjs)
+const SAMPLE_MIX = { sfx: 1.5, ui: 1.0, step: 0.47, ambience: 3.6, music: 3.5 };
+const SAMPLE_DUCK = {
+    emp: [0.45, 0.35, 0.8], explosion: [0.4, 0.35, 0.9], shard_collect: [0.5, 0.5, 1.0],
+    level_up: [0.5, 0.45, 0.9], blade_runner: [0.25, 4.5, 1.5],
+};
+// Sounds heard over and over get a small random pitch so they never sound machine-gunned
+const SAMPLE_JITTER = new Set(['shoot', 'slash', 'dash', 'hit', 'kill', 'damage', 'item_pickup', 'ui_click', 'ui_hover', 'type_tick']);
+const SAMPLE_MIN_GAP = { type_tick: 0.045, ui_hover: 0.05 };
+const AMBIENCE_FOR_ZONE = {
+    wild: 'wild', outdoor: 'wild', forest: 'forest', desert: 'desert', swamp: 'swamp',
+    city: 'settlement', indoor: 'interior', anomaly: 'anomaly', indoor_anomaly: 'anomaly',
+};
+const MUSIC_FOR_ZONE = {
+    title: 'title', wild: 'wilds', outdoor: 'wilds', forest: 'wilds', desert: 'desert', swamp: 'swamp',
+    city: 'settlement', indoor: 'interior', anomaly: 'anomaly', indoor_anomaly: 'anomaly',
+};
+const OUTDOOR_ZONES = new Set(['wild', 'outdoor', 'forest', 'desert', 'swamp', 'city', 'anomaly']);
+const MUSIC_LOOP_XFADE = 4.0; // seconds of overlap where a track loops back to its start
+const MUSIC_ZONE_XFADE = 2.5; // seconds to cross from one region's track to the next
+
 export class AudioEngine {
     constructor() {
         this.ctx = null;
@@ -19,6 +44,22 @@ export class AudioEngine {
         this.lastStepVariant = -1;
         this.unlockRefusals = 0;
         this._boundVisibility = () => this._onVisibility();
+
+        // Recorded (ElevenLabs) audio
+        this.manifest = null;
+        this.manifestState = 'idle'; // idle | loading | ready | failed
+        this._manifestPromise = null;
+        this.samples = new Map();      // 'sfx:<id>' -> { buf, gain, bus }, 'step:<surface>' -> [buf]
+        this.loopBuffers = new Map();  // ambience name -> Promise<AudioBuffer|null> (small LRU)
+        this._lastSamplePlay = new Map();
+        this._stepTake = 0;
+        this._zoneActive = false;
+        this.mediaMusicOk = true;
+        this.musicTrack = null;
+        this.musicVoices = [];
+        this.combatVoices = [];
+        this._combatQuietSec = 0;
+        this._musicZone = null;
     }
 
     applySettings(settings) {
@@ -44,6 +85,7 @@ export class AudioEngine {
                 this._buildNoiseBuffers();
                 document.addEventListener('visibilitychange', this._boundVisibility);
                 this.initialized = true;
+                this._loadManifest();
             } catch (err) {
                 console.warn('[AudioEngine] Failed to create AudioContext:', err);
                 return false;
@@ -60,11 +102,305 @@ export class AudioEngine {
 
     _onVisibility() {
         if (!this.ctx) return;
+        const voices = [...this.musicVoices, ...this.combatVoices];
         if (document.hidden) {
             this.ctx.suspend().catch(() => {});
-        } else if (!this.muted) {
-            this.ctx.resume().catch(() => {});
+            for (const v of voices) v.el.pause();
+        } else {
+            if (!this.muted) this.ctx.resume().catch(() => {});
+            for (const v of voices) if (!v.dead) v.el.play().catch(() => {});
         }
+    }
+
+    /** Read-only snapshot for the test harness (window.__EH.getState().audio). */
+    debugState() {
+        return {
+            ctx: this.ctx ? this.ctx.state : 'none',
+            manifest: this.manifestState,
+            samples: this.samples.size,
+            zone: this.currentZone,
+            music: this.mediaMusicOk ? this.musicTrack : 'synth',
+            musicPlaying: this.musicVoices.filter((v) => !v.dead && !v.el.paused).length,
+            combatLayer: this.combatVoices.length,
+            ambienceNodes: this.ambientNodes.length,
+            synthSequencer: !!this.musicTimer,
+        };
+    }
+
+    // ---------- Recorded audio: loading ----------
+
+    _loadManifest() {
+        if (this._manifestPromise) return this._manifestPromise;
+        this.manifestState = 'loading';
+        this._manifestPromise = fetch(AUDIO_BASE + 'manifest.json')
+            .then((r) => (r.ok ? r.json() : null))
+            .then((m) => {
+                this.manifest = m && typeof m === 'object' ? m : null;
+                this.manifestState = this.manifest ? 'ready' : 'failed';
+                if (this.manifest) this._loadOneShots();
+            })
+            .catch(() => { this.manifestState = 'failed'; });
+        return this._manifestPromise;
+    }
+
+    async _decode(file) {
+        try {
+            const res = await fetch(AUDIO_BASE + file);
+            if (!res.ok) return null;
+            return await this.ctx.decodeAudioData(await res.arrayBuffer());
+        } catch (_) {
+            return null;
+        }
+    }
+
+    async _loadOneShots() {
+        const m = this.manifest;
+        const tasks = [];
+        for (const [id, info] of Object.entries(m.sfx || {})) {
+            tasks.push(async () => {
+                const buf = await this._decode(info.file);
+                if (buf) this.samples.set(`sfx:${id}`, { buf, gain: Number(info.gain) || 1, bus: info.bus === 'ui' ? 'ui' : 'sfx' });
+            });
+        }
+        for (const [surface, files] of Object.entries(m.steps || {})) {
+            tasks.push(async () => {
+                const bufs = (await Promise.all(files.map((f) => this._decode(f)))).filter(Boolean);
+                if (bufs.length) this.samples.set(`step:${surface}`, bufs);
+            });
+        }
+        // A few at a time, so decoding never lands on one frame
+        let i = 0;
+        await Promise.all(Array.from({ length: 4 }, async () => {
+            while (i < tasks.length) await tasks[i++]();
+        }));
+    }
+
+    _getLoopBuffer(name) {
+        const cached = this.loopBuffers.get(name);
+        if (cached) {
+            this.loopBuffers.delete(name);
+            this.loopBuffers.set(name, cached);
+            return cached;
+        }
+        const info = this.manifest?.ambience?.[name];
+        const p = info ? this._decode(info.file).then((buf) => (buf ? this._seamless(buf) : null)) : Promise.resolve(null);
+        this.loopBuffers.set(name, p);
+        // Decoded beds are a few MB each: keep the handful in use
+        while (this.loopBuffers.size > 4) this.loopBuffers.delete(this.loopBuffers.keys().next().value);
+        return p;
+    }
+
+    /** Folds a loop's tail into its head (equal-power) so it repeats with no seam or click. */
+    _seamless(buf, fadeSec = 0.35, leadSec = 0.03) {
+        const sr = buf.sampleRate;
+        const lead = Math.floor(leadSec * sr); // skips the encoder's start-up padding
+        const fade = Math.floor(fadeSec * sr);
+        const len = buf.length - lead - fade;
+        if (len <= fade * 2) return buf;
+        const out = this.ctx.createBuffer(buf.numberOfChannels, len, sr);
+        for (let c = 0; c < buf.numberOfChannels; c++) {
+            const a = buf.getChannelData(c).subarray(lead);
+            const o = out.getChannelData(c);
+            o.set(a.subarray(0, len));
+            for (let i = 0; i < fade; i++) {
+                const t = (i / fade) * Math.PI * 0.5;
+                o[i] = a[i] * Math.sin(t) + a[len + i] * Math.cos(t);
+            }
+        }
+        return out;
+    }
+
+    // ---------- Recorded audio: playback ----------
+
+    _playBuffer(buf, busName, gain, rate = 1) {
+        const ctx = this.ctx;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.playbackRate.value = rate;
+        const g = ctx.createGain();
+        g.gain.value = gain;
+        src.connect(g);
+        g.connect(this.buses[busName]?.vol || this.masterGain);
+        src.onended = () => { try { g.disconnect(); } catch (_) {} };
+        src.start(ctx.currentTime);
+    }
+
+    _playSampleSfx(type) {
+        const s = this.samples.get(`sfx:${type}`);
+        if (!s) return false;
+        const now = this.ctx.currentTime;
+        // A burst of the same sound within a few ms collapses into one
+        if (now - (this._lastSamplePlay.get(type) ?? -1) < (SAMPLE_MIN_GAP[type] ?? 0.025)) return true;
+        this._lastSamplePlay.set(type, now);
+        const duck = SAMPLE_DUCK[type];
+        if (duck) this.duckMusic(...duck);
+        const rate = SAMPLE_JITTER.has(type) ? 0.95 + Math.random() * 0.1 : 1;
+        this._playBuffer(s.buf, s.bus, s.gain * SAMPLE_MIX[s.bus], rate);
+        return true;
+    }
+
+    _startSampleAmbience(zone, weather, key) {
+        const amb = this.manifest.ambience;
+        const layers = [];
+        const bed = AMBIENCE_FOR_ZONE[zone];
+        if (bed && amb[bed]) layers.push([bed, 1.0, true]);
+        if (OUTDOOR_ZONES.has(zone)) {
+            if (weather === 'rain' && amb.rain) layers.push(['rain', 0.9, false]);
+            if (weather === 'duststorm' && amb.duststorm) layers.push(['duststorm', 1.0, false]);
+        }
+        for (const [name, level, isBed] of layers) {
+            this._getLoopBuffer(name).then((buf) => {
+                if (!this.ctx || this.currentZone !== key) return;
+                if (!buf) {
+                    if (isBed) this._startSynthAmbience(zone, weather);
+                    return;
+                }
+                const ctx = this.ctx;
+                const now = ctx.currentTime;
+                const src = ctx.createBufferSource();
+                src.buffer = buf;
+                src.loop = true;
+                const g = ctx.createGain();
+                g.gain.setValueAtTime(0.0001, now);
+                g.gain.linearRampToValueAtTime(SAMPLE_MIX.ambience * level, now + 1.5);
+                src.connect(g);
+                g.connect(this.buses.ambience.vol);
+                src.start(now, Math.random() * buf.duration);
+                this.ambientNodes.push(src, g);
+            });
+        }
+    }
+
+    _startMusic(zone) {
+        this._musicZone = zone;
+        const track = MUSIC_FOR_ZONE[zone] || 'wilds';
+        if (!this.mediaMusicOk || !this.manifest?.music?.[track]) {
+            this._stopMediaMusic(0.6);
+            this._startMusicSequencer(zone);
+            return;
+        }
+        // Recorded music takes over from the sequencer
+        if (this.musicTimer) {
+            clearInterval(this.musicTimer);
+            this.musicTimer = null;
+            this._musicZoneKey = null;
+        }
+        this._ensureMusicLayers();
+        if (this.musicTrack === track && this.musicVoices.length) return;
+        this.musicTrack = track;
+        for (const v of this.musicVoices) this._fadeOutVoice(v, MUSIC_ZONE_XFADE);
+        this.musicVoices = [];
+        const v = this._spawnMusicVoice(track, MUSIC_ZONE_XFADE, 'zone');
+        if (v) this.musicVoices.push(v);
+    }
+
+    _ensureMusicLayers() {
+        if (this.zoneMusicGain) return;
+        this.zoneMusicGain = this.ctx.createGain();
+        this.zoneMusicGain.connect(this.buses.music.vol);
+        this.combatMusicGain = this.ctx.createGain();
+        this.combatMusicGain.gain.value = 0;
+        this.combatMusicGain.connect(this.buses.music.vol);
+        this._musicTickTimer = setInterval(() => this._musicTick(), 250);
+    }
+
+    /** Music streams through a media element, so a long track never sits decoded in memory. */
+    _spawnMusicVoice(track, fadeSec, layer) {
+        const info = this.manifest.music[track];
+        const el = new Audio();
+        el.preload = 'auto';
+        el.src = AUDIO_BASE + info.file;
+        let node;
+        try {
+            node = this.ctx.createMediaElementSource(el);
+        } catch (_) {
+            this._musicFailed();
+            return null;
+        }
+        const g = this.ctx.createGain();
+        g.gain.value = 0.0001;
+        node.connect(g);
+        g.connect(layer === 'combat' ? this.combatMusicGain : this.zoneMusicGain);
+        const voice = { track, layer, el, node, g, handedOff: false, dead: false };
+        el.addEventListener('error', () => this._musicFailed(), { once: true });
+        el.addEventListener('timeupdate', () => {
+            if (voice.handedOff || voice.dead) return;
+            const d = el.duration;
+            if (Number.isFinite(d) && d > MUSIC_LOOP_XFADE * 3 && el.currentTime >= d - MUSIC_LOOP_XFADE) this._loopVoice(voice);
+        });
+        el.addEventListener('ended', () => { if (!voice.handedOff && !voice.dead) this._loopVoice(voice); });
+        el.play().then(() => {
+            if (voice.dead || !this.ctx) return;
+            const now = this.ctx.currentTime;
+            g.gain.cancelScheduledValues(now);
+            g.gain.setValueAtTime(0.0001, now);
+            g.gain.linearRampToValueAtTime(SAMPLE_MIX.music, now + Math.max(0.05, fadeSec));
+        }, (err) => {
+            if (err?.name !== 'AbortError' && !voice.dead) this._musicFailed();
+        });
+        return voice;
+    }
+
+    _loopVoice(voice) {
+        voice.handedOff = true;
+        const list = voice.layer === 'combat' ? this.combatVoices : this.musicVoices;
+        const idx = list.indexOf(voice);
+        if (idx < 0) return;
+        list.splice(idx, 1);
+        const next = this._spawnMusicVoice(voice.track, MUSIC_LOOP_XFADE, voice.layer);
+        if (next) list.push(next);
+        this._fadeOutVoice(voice, MUSIC_LOOP_XFADE);
+    }
+
+    _fadeOutVoice(v, sec) {
+        if (v.dead) return;
+        v.dead = true;
+        if (this.ctx) {
+            const now = this.ctx.currentTime;
+            const g = v.g.gain;
+            g.cancelScheduledValues(now);
+            g.setValueAtTime(Math.max(0.0001, g.value), now);
+            g.linearRampToValueAtTime(0.0001, now + sec);
+        }
+        setTimeout(() => {
+            try { v.el.pause(); v.el.removeAttribute('src'); v.el.load(); } catch (_) {}
+            try { v.node.disconnect(); v.g.disconnect(); } catch (_) {}
+        }, sec * 1000 + 250);
+    }
+
+    _stopMediaMusic(sec = 0.6) {
+        for (const v of [...this.musicVoices, ...this.combatVoices]) this._fadeOutVoice(v, sec);
+        this.musicVoices = [];
+        this.combatVoices = [];
+        this.musicTrack = null;
+    }
+
+    _musicFailed() {
+        // Offline before the music was ever cached, or the browser can't play it: synth from here on
+        if (!this.mediaMusicOk) return;
+        this.mediaMusicOk = false;
+        this._stopMediaMusic(0.4);
+        if (this._musicZone) this._startMusicSequencer(this._musicZone);
+    }
+
+    /** Fades the combat layer in over the region's track while enemies are engaged. */
+    _musicTick() {
+        if (!this.ctx || !this.zoneMusicGain) return;
+        const ci = Math.max(0, Math.min(1, this.combatIntensity || 0));
+        const canFight = this.mediaMusicOk && this.manifest?.music?.combat && this._musicZone && this._musicZone !== 'title';
+        if (canFight && ci > 0.3 && !this.combatVoices.length) {
+            const v = this._spawnMusicVoice('combat', 1.2, 'combat');
+            if (v) this.combatVoices.push(v);
+        }
+        this._combatQuietSec = ci < 0.08 ? this._combatQuietSec + 0.25 : 0;
+        if (this.combatVoices.length && (this._combatQuietSec > 6 || !canFight)) {
+            for (const v of this.combatVoices) this._fadeOutVoice(v, 2.5);
+            this.combatVoices = [];
+        }
+        const mix = this.combatVoices.length ? Math.max(0, Math.min(1, (ci - 0.1) / 0.5)) : 0;
+        const now = this.ctx.currentTime;
+        this.combatMusicGain.gain.setTargetAtTime(mix, now, 0.6);
+        this.zoneMusicGain.gain.setTargetAtTime(1 - 0.75 * mix, now, 0.6);
     }
 
     _buildMasterChain() {
@@ -202,11 +538,33 @@ export class AudioEngine {
 
     setZone(zone, weather = 'clear') {
         const key = `${zone}:${weather}`;
-        if (this.currentZone === key && this.ambientNodes.length > 0) return;
+        if (this.currentZone === key && this._zoneActive) return;
         this.currentZone = key;
+        this._zoneActive = false;
         if (!this.ctx) return;
-
+        this._zoneActive = true;
         this.stopAmbient();
+        if (this.manifestState === 'loading') {
+            // Wait for the recorded audio list rather than starting the synth and swapping a moment later
+            this._loadManifest().then(() => {
+                if (this.currentZone === key) this._startZoneAudio(zone, weather, key);
+            });
+            return;
+        }
+        this._startZoneAudio(zone, weather, key);
+    }
+
+    _startZoneAudio(zone, weather, key) {
+        const amb = this.manifest?.ambience;
+        if (amb && (zone === 'title' || amb[AMBIENCE_FOR_ZONE[zone]])) {
+            this._startSampleAmbience(zone, weather, key);
+        } else {
+            this._startSynthAmbience(zone, weather);
+        }
+        this._startMusic(zone);
+    }
+
+    _startSynthAmbience(zone, weather) {
         const ctx = this.ctx;
         const now = ctx.currentTime;
         const ambBus = this.buses.ambience.vol;
@@ -251,13 +609,12 @@ export class AudioEngine {
             src.start(now, Math.random() * 1.5);
             this.ambientNodes.push(src, wg);
         }
-
-        this._startMusicSequencer(zone);
     }
 
     _startMusicSequencer(zone) {
-        const wantKey = zone === 'indoor_anomaly' ? 'anomaly' : zone;
-        // Same progression already playing (e.g. only the weather changed): keep the bar going
+        const wantKey = zone === 'indoor_anomaly' ? 'anomaly'
+            : (['title', 'outdoor', 'city', 'indoor', 'anomaly'].includes(zone) ? zone : 'outdoor');
+        // Same progression already playing (e.g. only the weather or biome changed): keep the bar going
         if (this.musicTimer && this._musicZoneKey === wantKey) return;
         this._musicZoneKey = wantKey;
         if (this.musicTimer) {
@@ -343,6 +700,12 @@ export class AudioEngine {
 
     playFootstep(surface = 'dirt') {
         if (!this.ctx || this.muted) return;
+        const takes = this.samples.get(`step:${surface}`) || this.samples.get('step:dirt');
+        if (takes) {
+            this._stepTake = (this._stepTake + 1) % takes.length;
+            this._playBuffer(takes[this._stepTake], 'sfx', SAMPLE_MIX.step, 0.92 + Math.random() * 0.16);
+            return;
+        }
         let v = Math.floor(Math.random() * 4);
         if (v === this.lastStepVariant) v = (v + 1) % 4;
         this.lastStepVariant = v;
@@ -365,6 +728,7 @@ export class AudioEngine {
 
     play(type) {
         if (!this.ctx || this.muted) return;
+        if (this._playSampleSfx(type)) return;
         const now = this.ctx.currentTime;
         switch (type) {
             case 'shoot': {

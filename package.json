@@ -1,0 +1,16 @@
+{
+  "name": "event-horizon",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Event Horizon: a post-apocalyptic cyberpunk pixel-art RPG for the browser. The game itself has no build step or runtime dependencies; these scripts are developer tools.",
+  "scripts": {
+    "package": "node tools/package.mjs",
+    "verify": "node tools/verify_game.mjs . verify_out",
+    "audio": "node tools/generate_audio.mjs",
+    "audio:credits": "node tools/generate_audio.mjs --credits"
+  },
+  "devDependencies": {
+    "@elevenlabs/elevenlabs-js": "^2.82.0"
+  }
+}
