@@ -2,9 +2,10 @@
 // Event Horizon — Front-End UI Manager (Title Scene, HUD, Portrait
 // Dialogue, Pause, Schema Settings, World Map, Game Over & Endings)
 // ============================================================
-import { SETTINGS_SCHEMA, SHARD_GOAL } from '../config/constants.js';
+import { GAME_VERSION, SETTINGS_SCHEMA, SHARD_GOAL } from '../config/constants.js';
+import { ENDINGS } from '../lore/Endings.js';
+import { pixelIcon } from './PixelIcon.js';
 import { PORTRAITS } from '../lore/LoreData.js';
-import { getMapWaypointCoords } from '../world/WorldBlueprint.js';
 
 export class UIManager {
     constructor(state, audio, pda, mapOverlay, callbacks) {
@@ -36,8 +37,155 @@ export class UIManager {
         this.inWorld = false;
         this._hudCache = {};
 
+        document.body.classList.toggle('calm-mode', !!this.state.settings.reducedMotion);
+        for (const element of document.querySelectorAll('[data-icon]')) {
+            element.insertAdjacentHTML('afterbegin', pixelIcon(element.dataset.icon));
+        }
+        this._bindTitle();
         this._bindButtons();
         this._buildSettingsForm();
+    }
+
+    _bindTitle() {
+        const byId = id => document.getElementById(id);
+        this.soundtrack = byId('soundtrack-modal');
+        this.archive = byId('archive-modal');
+        byId('btn-endings').onclick = () => {
+            this.audio.play('ui_click');
+            const entries = Object.entries(ENDINGS);
+            byId('archive-list').innerHTML = entries.map(([id, e], i) => {
+                const found = this.state.endings.has(id);
+                return `<article class="tape ${found ? 'recovered' : ''}" tabindex="0">
+                    <strong>0${i+1} &nbsp; ${found ? e.title : 'Undiscovered'}</strong>
+                    <p>${found ? e.text : e.hint}</p>
+                </article>`;
+            }).join('');
+            this.archive.classList.remove('hidden');
+            byId('archive-close').focus();
+        };
+        byId('archive-close').onclick = () => this.togglePause();
+        this.confirmNew = byId('new-modal');
+        this.titleScreen.querySelector('.title-version').textContent = 'v' + GAME_VERSION;
+        const fullscreen = byId('title-fullscreen');
+        fullscreen.hidden = !document.fullscreenEnabled;
+        document.addEventListener('fullscreenchange', () => {
+            fullscreen.title = document.fullscreenElement ? 'Exit fullscreen' : 'Enter fullscreen';
+            fullscreen.setAttribute('aria-label', fullscreen.title);
+        });
+        fullscreen.addEventListener('click', async () => {
+            try {
+                if (document.fullscreenElement) await document.exitFullscreen();
+                else await document.documentElement.requestFullscreen();
+            } catch {
+                this.showToast('FULLSCREEN UNAVAILABLE', 'The browser blocked fullscreen mode.', '#f5b942');
+            }
+        });
+
+        const toggleMute = () => {
+            this.state.settings.muted = !this.state.settings.muted;
+            this.state.saveSettings();
+            this.audio.unlock();
+            this.applySettingsUI();
+            this.audio.play('ui_click');
+        };
+        byId('title-mute').addEventListener('click', toggleMute);
+        byId('track-mute').addEventListener('click', toggleMute);
+        this._syncMute();
+
+        // Arrow keys move through the active layer, including settings rows.
+        window.addEventListener('keydown', e => {
+            const root = this._topMenuRoot();
+            if (!root) return;
+            if (root === this.pda.pdaEl && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                if (this.pda.stepSelection(e.key === 'ArrowLeft' ? -1 : 1)) e.preventDefault();
+                return;
+            }
+            if (!['Tab', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+            e.preventDefault();
+
+            this.navigateMenu(e.key === 'ArrowUp' || e.shiftKey ? -1 : 1);
+        }, true);
+        this.titleScreen.addEventListener('pointermove', e => {
+            const b = e.target.closest('.start-btn');
+            if (b && b !== document.activeElement && e.pointerType === 'mouse') b.focus();
+        });
+        this.titleScreen.addEventListener('focusin', e => {
+            if (e.target.matches('.start-btn')) this._selectTitleButton(e.target);
+        });
+        byId('new-cancel').onclick = () => this.togglePause();
+        byId('new-accept').onclick = () => {
+            this.confirmNew.classList.add('hidden');
+            this.cb.onStartGame(false);
+        };
+
+        const tracks = [
+            ['title', 'Event Horizon'], ['interior', 'Habitation Pod 04'],
+            ['settlement', 'Nexus-7'], ['wilds', 'Outer Wilds'],
+            ['desert', 'Western Dust'], ['swamp', 'Southern Swamp'],
+            ['anomaly', 'Anomaly Belt'], ['combat', 'Hostile Contact'],
+        ];
+        const list = byId('track-list');
+        for (const [i, [key, title]] of tracks.entries()) {
+            const btn = document.createElement('button');
+            btn.className = 'menu-btn menu-btn-secondary';
+            btn.innerHTML = '<span>0' + (i + 1) + ' &nbsp; ' + title + '</span><span></span>';
+            btn.onclick = () => {
+                this.audio.play('ui_click');
+                this.audio.previewTrack(key);
+                this.updateSoundtrack();
+            };
+            btn.dataset.track = key;
+            list.append(btn);
+        }
+        byId('btn-soundtrack').onclick = () => {
+            this.audio.unlock();
+            this.audio.play('ui_click');
+            this.audio.setZone('title');
+            this.soundtrack.classList.remove('hidden');
+            this.updateSoundtrack();
+            list.firstElementChild.focus();
+        };
+        byId('soundtrack-close').onclick = () => this.togglePause();
+    }
+
+    _selectTitleButton(button) {
+        this.titleScreen.querySelector('.start-btn.selected')?.classList.remove('selected');
+        this.lastTitleButton = button;
+        button.classList.add('selected');
+    }
+
+    updateSoundtrack() {
+        if (this.soundtrack.classList.contains('hidden')) return;
+        const track = this.audio.musicTrack;
+        const format = sec => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
+        for (const btn of this.soundtrack.querySelectorAll('[data-track]')) {
+            const meta = this.audio.manifest?.music?.[btn.dataset.track];
+            const playing = track === btn.dataset.track;
+            const text = playing ? '▶' : meta ? format(Math.round(meta.sec)) : '–';
+            if (btn.lastElementChild.textContent !== text) btn.lastElementChild.textContent = text;
+            if (btn.getAttribute('aria-pressed') !== String(playing)) btn.setAttribute('aria-pressed', playing);
+        }
+        const status = document.getElementById('track-status');
+        const text = !this.audio.ctx ? 'Audio unavailable' :
+            this.audio.muted ? 'Audio muted' :
+            !this.audio.mediaMusicOk || this.audio.manifestState === 'failed' ? 'Offline synth active' :
+            track ? format(this.audio.musicVoices[0]?.el.currentTime || 0) + ' / ' + format(Math.round(this.audio.manifest.music[track].sec)) :
+            'Tuning in…';
+        if (status.textContent !== text) status.textContent = text;
+    }
+
+    _syncMute() {
+        const btn = document.getElementById('title-mute');
+        const muted = this.state.settings.muted;
+        btn.title = muted ? 'Unmute audio' : 'Mute audio';
+        btn.setAttribute('aria-pressed', muted);
+        document.getElementById('track-mute').textContent = muted ? 'UNMUTE' : 'MUTE';
+    }
+
+    _confirmRestart() {
+        if (!this.state.hasSave()) return this.cb.onStartGame(false);
+        this.confirmNew.classList.remove('hidden');
+        document.getElementById('new-cancel').focus();
     }
 
     _bindButtons() {
@@ -49,7 +197,11 @@ export class UIManager {
         const btnControlsTitle = document.getElementById('btn-title-controls');
         const btnDeleteSave = document.getElementById('btn-delete-save');
 
-        [btnContinue, btnNew, btnSettingsTitle, btnControlsTitle, btnDeleteSave].forEach(hover);
+        this.titleScreen.querySelectorAll('button').forEach(hover);
+        document.addEventListener('pointerover', e => {
+            const btn = e.target.closest('.modal-backdrop button, .dlg-choice-btn, .hud-pill-btn');
+            if (btn && !btn.disabled && e.pointerType === 'mouse' && !btn.contains(e.relatedTarget)) this.audio.play('ui_hover');
+        });
 
         btnContinue?.addEventListener('click', () => {
             this.audio.unlock();
@@ -59,7 +211,7 @@ export class UIManager {
         btnNew?.addEventListener('click', () => {
             this.audio.unlock();
             this.audio.play('ui_click');
-            this.cb.onStartGame(false);
+            this._confirmRestart();
         });
         btnSettingsTitle?.addEventListener('click', () => {
             this.audio.unlock();
@@ -76,20 +228,22 @@ export class UIManager {
             this.audio.unlock();
             if (!btnDeleteSave.dataset.armed) {
                 btnDeleteSave.dataset.armed = '1';
-                btnDeleteSave.textContent = 'CONFIRM PURGE SAVE?';
+                btnDeleteSave.textContent = 'ERASE SAVE & ENDINGS?';
                 this.audio.play('vault_reject');
                 setTimeout(() => {
                     delete btnDeleteSave.dataset.armed;
-                    btnDeleteSave.textContent = 'PURGE SAVE DATA';
+                    btnDeleteSave.textContent = 'PURGE SAVE & ENDINGS';
                 }, 4000);
                 return;
             }
             delete btnDeleteSave.dataset.armed;
-            btnDeleteSave.textContent = 'PURGE SAVE DATA';
-            this.state.deleteSave();
+            btnDeleteSave.textContent = 'PURGE SAVE & ENDINGS';
+            const deleted = this.state.deleteSave();
+            this.settingsModal.classList.add('hidden');
             this.audio.play('ui_click');
             this.refreshTitleMenu();
-            this.showToast('SAVE PURGED', 'All local progress cleared.', '#ef4444');
+            if (deleted) this.showToast('SAVE PURGED', 'All local progress cleared.', '#ef4444');
+            else this.showToast('STORAGE BLOCKED', 'Could not clear local progress.', '#ef4444');
         });
 
         // Pause menu
@@ -106,7 +260,7 @@ export class UIManager {
         document.getElementById('pause-settings')?.addEventListener('click', () => { this.audio.play('ui_click'); this.openSettings(); });
         document.getElementById('pause-controls')?.addEventListener('click', () => { this.audio.play('ui_click'); this.controlsModal.classList.remove('hidden'); document.getElementById('controls-close')?.focus(); });
         document.getElementById('pause-exit')?.addEventListener('click', () => {
-            this.state.save();
+            if (!this.state.save() && !window.confirm('Saving failed. Leave this journey without saving?')) return;
             this.audio.play('ui_click');
             this.showTitleScreen();
         });
@@ -156,9 +310,16 @@ export class UIManager {
         const btnContinue = document.getElementById('btn-continue');
         const btnDelete = document.getElementById('btn-delete-save');
         btnContinue?.classList.toggle('hidden', !hasSave);
-        btnDelete?.classList.toggle('hidden', !hasSave);
-        if (hasSave) btnContinue?.focus();
-        else document.getElementById('btn-new-game')?.focus();
+        const count = this.state.endings.size;
+        const archiveButton = document.getElementById('btn-endings');
+        archiveButton.classList.toggle('hidden', !count);
+        archiveButton.textContent = '★  Endings  ' + count + '/' + Object.keys(ENDINGS).length;
+        document.getElementById('new-label').textContent = count ? 'New Game+' : 'New Game';
+        btnDelete?.classList.toggle('hidden', !hasSave && !count);
+        if (hasSave) document.getElementById('save-info').textContent = this.state.saveSummary();
+        const first = hasSave ? btnContinue : document.getElementById('btn-new-game');
+        this._selectTitleButton(first);
+        first.focus();
     }
 
     showTitleScreen() {
@@ -178,6 +339,7 @@ export class UIManager {
     }
 
     enterWorldUI() {
+        this.clearToasts();
         this.inWorld = true;
         this.paused = false;
         document.body.classList.remove('in-ending');
@@ -188,6 +350,7 @@ export class UIManager {
     }
 
     applySettingsUI() {
+        this._syncMute();
         const s = this.state.settings;
         this.hudLayer.classList.toggle('hidden', !this.inWorld || s.zeroHud);
         this.fpsBadge?.classList.toggle('hidden', !this.inWorld || !s.showFps || s.zeroHud);
@@ -199,7 +362,8 @@ export class UIManager {
     _buildSettingsForm() {
         const container = document.getElementById('settings-form');
         if (!container) return;
-        container.innerHTML = Object.entries(SETTINGS_SCHEMA).map(([key, def]) => {
+        const renderControl = (key) => {
+            const def = SETTINGS_SCHEMA[key];
             const val = this.state.settings[key];
             if (def.type === 'bool') {
                 return `
@@ -213,7 +377,7 @@ export class UIManager {
                 return `
                     <label class="setting-row">
                         <span>${def.label} <em id="sval-${key}">${Math.round(val * 100)}%</em></span>
-                        <input type="range" min="${def.min}" max="${def.max}" step="${def.step}" value="${val}" data-setting="${key}" />
+                        <input type="range" min="${def.min}" max="${def.max}" step="${def.step}" value="${val}" style="--volume:${val * 100}%" data-setting="${key}" />
                     </label>
                 `;
             }
@@ -227,7 +391,17 @@ export class UIManager {
                 `;
             }
             return '';
-        }).join('');
+        };
+        const group = (heading, keys) => `<section><h3 class="pda-sec-title">${heading}</h3>${keys.map(renderControl).join('')}</section>`;
+        container.innerHTML = `
+            <div>
+                ${group('Audio', ['masterVolume', 'musicVolume', 'sfxVolume', 'muted'])}
+                ${group('Gameplay', ['difficulty', 'showWaypoints'])}
+            </div>
+            <div>
+                ${group('Motion & light', ['screenShake', 'reduceFlashing', 'reducedMotion'])}
+                ${group('Display', ['pixelZoom', 'zeroHud', 'showFps'])}
+            </div>`;
 
         container.querySelectorAll('[data-setting]').forEach((input) => {
             input.addEventListener('input', () => {
@@ -236,6 +410,7 @@ export class UIManager {
                 if (def.type === 'bool') this.state.settings[key] = input.checked;
                 else if (def.type === 'range') {
                     this.state.settings[key] = Number(input.value);
+                    input.style.setProperty('--volume', Number(input.value) * 100 + '%');
                     const lbl = document.getElementById(`sval-${key}`);
                     if (lbl) lbl.textContent = `${Math.round(Number(input.value) * 100)}%`;
                 } else if (def.type === 'enum') {
@@ -248,12 +423,31 @@ export class UIManager {
     }
 
     openSettings() {
+        document.getElementById('btn-delete-save').classList.toggle('hidden', this.inWorld || (!this.state.hasSave() && !this.state.endings.size));
         this._buildSettingsForm();
+        this.settingsModal.querySelector('.modal-content').scrollTop = 0;
         this.settingsModal.classList.remove('hidden');
         document.getElementById('settings-close')?.focus();
     }
 
     togglePause() {
+        if (!this.archive.classList.contains('hidden')) {
+            this.archive.classList.add('hidden');
+            document.getElementById('btn-endings').focus();
+            return;
+        }
+        if (!this.soundtrack.classList.contains('hidden')) {
+            this.audio.previewTrack(null);
+            this.soundtrack.classList.add('hidden');
+            this._refocusMenu();
+            return;
+        }
+        if (!this.confirmNew.classList.contains('hidden')) {
+            this.confirmNew.classList.add('hidden');
+            if (this.isEndScreen()) document.getElementById('go-restart').focus();
+            else this._refocusMenu();
+            return;
+        }
         if (!this.settingsModal.classList.contains('hidden')) { this.settingsModal.classList.add('hidden'); this._refocusMenu(); return; }
         if (!this.controlsModal.classList.contains('hidden')) { this.controlsModal.classList.add('hidden'); this._refocusMenu(); return; }
         if (!this.inWorld || !this.endModal.classList.contains('hidden')) return;
@@ -265,7 +459,11 @@ export class UIManager {
     setPaused(flag) {
         this.paused = flag;
         this.pauseModal.classList.toggle('hidden', !flag);
-        if (flag) document.getElementById('pause-resume')?.focus();
+        if (flag) {
+            this.clearToasts();
+            document.getElementById('pause-location').textContent = document.getElementById('hud-location').textContent;
+            document.getElementById('pause-resume')?.focus();
+        }
         else document.activeElement?.blur?.();
     }
 
@@ -275,13 +473,16 @@ export class UIManager {
     }
 
     _refocusMenu() {
-        if (!this.inWorld) this.refreshTitleMenu();
+        if (!this.inWorld) this.lastTitleButton?.focus();
         else if (this.paused) document.getElementById('pause-resume')?.focus();
     }
 
     // --- Controller / keyboard menu navigation ---
     _topMenuRoot() {
         const visible = (el) => el && !el.classList.contains('hidden');
+        if (visible(this.archive)) return this.archive;
+        if (visible(this.soundtrack)) return this.soundtrack;
+        if (visible(this.confirmNew)) return this.confirmNew;
         if (visible(this.settingsModal)) return this.settingsModal;
         if (visible(this.controlsModal)) return this.controlsModal;
         if (visible(this.endModal)) return this.endModal;
@@ -295,7 +496,7 @@ export class UIManager {
     }
 
     _menuFocusables(root) {
-        return [...root.querySelectorAll('button, input, select')].filter(el => !el.disabled && el.offsetParent !== null);
+        return [...root.querySelectorAll('button, input, select, [tabindex="0"]')].filter(el => !el.disabled && el.offsetParent !== null);
     }
 
     /** Moves focus through the topmost open menu. Returns false when no menu is open. */
@@ -328,6 +529,7 @@ export class UIManager {
     /** Adjusts a focused slider or dropdown (controller D-pad left/right). */
     adjustFocusedSetting(step) {
         const el = document.activeElement;
+        if (this._topMenuRoot() === this.pda.pdaEl) return this.pda.stepSelection(step);
         if (!el || !this.settingsModal.contains(el)) return false;
         if (el.tagName === 'INPUT' && el.type === 'range') {
             const st = Number(el.step) || 0.05;
@@ -341,6 +543,7 @@ export class UIManager {
 
     /** Controller B / back: closes the topmost layer. */
     goBack() {
+        if (!this.archive.classList.contains('hidden') || !this.soundtrack.classList.contains('hidden') || !this.confirmNew.classList.contains('hidden')) { this.togglePause(); return true; }
         if (!this.settingsModal.classList.contains('hidden') || !this.controlsModal.classList.contains('hidden')) { this.togglePause(); return true; }
         if (!this.endModal.classList.contains('hidden')) return true;
         if (this.dialogue) { this.closeDialogue(); return true; }
@@ -357,7 +560,8 @@ export class UIManager {
         if (opening) {
             this.worldMapModal.classList.remove('hidden');
             this.audio.play('ui_click');
-            this.cb.onRenderWorldMap?.();
+            this.cb.onRenderWorldMap();
+            document.getElementById('worldmap-close').focus();
         } else {
             this.closeWorldMap();
         }
@@ -407,12 +611,10 @@ export class UIManager {
         if (portEl) {
             const p = PORTRAITS[this.dialogue.portrait] || PORTRAITS.hero;
             const sheetUrl = `./assets/art/portraits/${p.sheet}.png`;
-            // Sheet is 384x288 (4x3 of 96x96); render crisp 96x96 inside portrait box!
-            // Cell size follows the box's rendered size (CSS shrinks it on narrow windows)
-            const cell = portEl.clientWidth || 96;
+            // Percentage offsets keep the 4x3 sheet aligned when a device rotates.
             portEl.style.backgroundImage = `url('${sheetUrl}')`;
-            portEl.style.backgroundPosition = `-${p.col * cell}px -${p.row * cell}px`;
-            portEl.style.backgroundSize = `${cell * 4}px ${cell * 3}px`;
+            portEl.style.backgroundPosition = `${p.col * 100 / 3}% ${p.row * 50}%`;
+            portEl.style.backgroundSize = '400% 300%';
         }
     }
 
@@ -446,7 +648,7 @@ export class UIManager {
         d.choices.forEach((ch, i) => {
             const btn = document.createElement('button');
             btn.className = 'dlg-choice-btn';
-            btn.textContent = `[${i + 1}] ${ch.text}`;
+            btn.textContent = `[${(i + 1) % 10}] ${ch.text}`;
             btn.addEventListener('mouseenter', () => this.audio.play('ui_hover'));
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -455,8 +657,9 @@ export class UIManager {
             choicesEl.appendChild(btn);
         });
         choicesEl.classList.remove('hidden');
+        choicesEl.firstElementChild?.focus({ preventScroll: true });
         promptEl.textContent = d.choices.length > 1
-            ? `SELECT RESPONSE [1–${d.choices.length}]`
+            ? `SELECT RESPONSE [1–${d.choices.length >= 10 ? '9, 0' : d.choices.length}]`
             : 'SELECT RESPONSE [1]';
     }
 
@@ -532,6 +735,24 @@ export class UIManager {
         }
     }
 
+    updateScanner(scanner, device) {
+        const key = device === 'gamepad' ? 'RT' : device === 'touch' ? '' : 'R';
+        const near = scanner.nearby;
+        const status = scanner.stride > 1 ? 'RUN ' + Math.ceil(3 - scanner.pulse.age) + 's' :
+            scanner.cooldown > 0 ? Math.ceil(scanner.cooldown) + 's' : 'SCAN';
+        const cacheKey = key + status + (near?.id || '');
+        if (this._hudCache.scan === cacheKey) return;
+        this._hudCache.scan = cacheKey;
+        const button = document.getElementById('hud-btn-scan');
+        button.classList.toggle('available', !!near);
+        document.getElementById('scan-key').textContent = key ? '[' + key + ']' : '';
+        document.getElementById('scan-label').textContent = status;
+        button.disabled = scanner.cooldown > 0;
+        const signal = document.getElementById('hud-signal');
+        signal.classList.toggle('hidden', !near);
+        signal.textContent = near ? 'SIGNAL IN RANGE  •  ' + (key ? '[' + key + '] ' : '') + 'SCAN' : '';
+    }
+
     // --- Live HUD Updates (Write-on-change only, tabular numbers) ---
     updateHUD(map, fps, locationName = null) {
         if (!this.inWorld || this.state.settings.zeroHud) return;
@@ -572,23 +793,28 @@ export class UIManager {
         const loc = locationName || map.name;
         setTxt('hud-location', `${loc}  •  DAY ${st.day}  •  ${hh}:${mm}`);
 
-        // Tracked quest + compass direction/distance
         const q = st.getTrackedQuest();
-        let qStr = q ? `${q.title}: ${q.desc}` : 'Explore the Wasteland & seek Node Zero';
-        if (q?.targetMap && !map.isInterior && st.settings.showWaypoints) {
-            const wp = getMapWaypointCoords(q.targetMap);
-            if (wp) {
-                const dx = wp.x - pl.x;
-                const dy = wp.y - pl.y;
-                const dist = Math.round(Math.hypot(dx, dy));
-                if (dist > 4) {
-                    const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
-                    const idx = Math.round(((Math.atan2(dy, dx) * 180 / Math.PI) + 360) / 45) % 8;
-                    qStr = `${q.title}  [${dirs[idx]} ${dist}m] — ${q.desc}`;
-                }
-            }
+        const nav = this.mapOverlay.nav;
+        let objective = q?.desc || 'Seek Node Zero in the northeast.';
+        if (map.id === 'hab' && q?.id === 'main') {
+            objective = st.getFlag('hab_read') ? 'Leave through the south door.' : 'Check your terminal or leave through the south door.';
         }
-        setTxt('hud-objective', qStr);
+        if (nav.pin) objective = map.isInterior ? 'Leave this sector to follow your waypoint.' : 'Follow the blue route to your waypoint.';
+        const dest = nav.local;
+        let bearing = '';
+        if (dest && st.settings.showWaypoints) {
+            const dx = dest.x - pl.x, dy = dest.y - pl.y;
+            const dist = Math.round(Math.hypot(dx, dy));
+            const heading = Math.round(Math.atan2(dy, dx) * 4 / Math.PI + 8) % 8;
+            if (dist >= 2) bearing = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'][heading] + ' ' + dist + 'm';
+        }
+        setTxt('hud-quest', nav.pin ? nav.pin.label : q?.title || 'Free roam');
+        setTxt('hud-bearing', bearing);
+        setTxt('hud-objective', objective);
+        if (this._hudCache.routeColor !== nav.color) {
+            this._hudCache.routeColor = nav.color;
+            document.getElementById('hud-task').style.setProperty('--route', nav.color);
+        }
 
         // Quick Gadget indicator
         const emp = st.getItemCount('EMP Grenade');
@@ -617,7 +843,7 @@ export class UIManager {
     }
 
     showToast(title, subtitle = '', accentColor = '#2ef2d6') {
-        if (this.state.settings.zeroHud || !this.toastStack) return;
+        if ((this.inWorld && this.state.settings.zeroHud) || !this.toastStack) return;
         const el = document.createElement('div');
         el.className = 'toast-card';
         el.style.borderLeftColor = accentColor;
@@ -629,7 +855,7 @@ export class UIManager {
         setTimeout(() => {
             el.classList.add('out');
             setTimeout(() => el.remove(), 260);
-        }, 3600);
+        }, subtitle.length > 90 ? 7500 : 3600);
     }
 
     showGameOverScreen() {
@@ -652,20 +878,21 @@ export class UIManager {
         `;
         this.endModal.classList.remove('hidden');
         (document.getElementById('go-load') || document.getElementById('go-restart'))?.focus();
-        document.getElementById('go-load')?.addEventListener('click', () => { this.endModal.classList.add('hidden'); this.cb.onStartGame(true); });
-        document.getElementById('go-restart')?.addEventListener('click', () => { this.endModal.classList.add('hidden'); this.cb.onStartGame(false); });
+        document.getElementById('go-load')?.addEventListener('click', () => this.cb.onStartGame(true));
+        document.getElementById('go-restart')?.addEventListener('click', () => this._confirmRestart());
         document.getElementById('go-title')?.addEventListener('click', () => this.showTitleScreen());
     }
 
     showEndingScreen() {
         this.clearToasts();
         document.body.classList.add('in-ending');
+        if (this.state.storageBlocked) this.showToast('STORAGE BLOCKED', 'The ending archive may not persist.', '#f5b942');
         const title = this.state.getFlag('epilogue_title') || 'EVENT HORIZON';
         const text = this.state.getFlag('epilogue_text') || 'The cycle completes.';
         const mins = Math.max(1, Math.round(this.state.playTimeSec / 60));
         this.endModal.innerHTML = `
             <div class="end-card victory">
-                <div class="end-kicker">CYCLE COMPLETE — ENDING UNLOCKED</div>
+                <div class="end-kicker">CYCLE COMPLETE  •  ${this.state.endings.size}/${Object.keys(ENDINGS).length} ENDINGS</div>
                 <h2 class="end-title">${title}</h2>
                 <p class="end-prose">${text}</p>
                 <div class="end-stats">

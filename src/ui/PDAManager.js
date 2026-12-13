@@ -5,6 +5,8 @@
 // ============================================================
 import { FACTIONS, FOOD_ITEMS, KEY_ITEMS, SHARD_GOAL } from '../config/constants.js';
 import { ECHO_ARCHIVE, SHARD_VISIONS } from '../lore/LoreData.js';
+import { SIGNALS, missingSignal, signalTarget } from '../gameplay/Scanner.js';
+import { pixelIcon } from './PixelIcon.js';
 import { ICON_ATLAS } from '../render/Renderer.js';
 
 export class PDAManager {
@@ -20,8 +22,9 @@ export class PDAManager {
         this.journalEl = document.getElementById('journal-modal');
         this.journalList = document.getElementById('journal-list');
 
-        this.activeTab = 'items'; // 'items' | 'stats' | 'archive'
+        this.activeTab = 'items'; // 'items' | 'stats' | 'archive' | 'signals'
         this.selectedEchoIdx = null;
+        this.selectedItem = null;
         this._bindTabs();
     }
 
@@ -30,6 +33,7 @@ export class PDAManager {
             btn.addEventListener('click', () => {
                 this.audio.play('ui_click');
                 this.activeTab = btn.dataset.tab;
+                this.pdaBody.scrollTop = 0;
                 this.renderPDA();
             });
         });
@@ -45,9 +49,11 @@ export class PDAManager {
         const opening = this.pdaEl.classList.contains('hidden');
         this.closeAll();
         if (opening) {
+            this.pdaBody.scrollTop = 0;
             this.pdaEl.classList.remove('hidden');
             this.audio.play('ui_click');
             this.renderPDA();
+            this.pdaEl.querySelector('.pda-tab-btn.active').focus();
         }
     }
 
@@ -58,6 +64,7 @@ export class PDAManager {
             this.journalEl.classList.remove('hidden');
             this.audio.play('ui_click');
             this.renderJournal();
+            document.getElementById('journal-close').focus();
         }
     }
 
@@ -68,92 +75,148 @@ export class PDAManager {
 
     _iconStyle(iconKey) {
         const [col, row] = ICON_ATLAS[iconKey] || [0, 1];
-        // icons.png is 128x128 (4x4 of 32x32), displayed at 32x32 crisp pixelated
-        return `background-image:url('./assets/art/icons/icons.png');background-position:-${col * 32}px -${row * 32}px;background-size:128px 128px;`;
+        // Percentage offsets keep each atlas cell centred at any display size.
+        return `background-image:url('./assets/art/icons/icons.png');background-position:${col * 100 / 3}% ${row * 100 / 3}%;background-size:400% 400%;`;
     }
 
     renderPDA() {
         document.querySelectorAll('.pda-tab-btn').forEach((btn) => {
             btn.classList.toggle('active', btn.dataset.tab === this.activeTab);
+            btn.setAttribute('aria-pressed', String(btn.dataset.tab === this.activeTab));
         });
 
         const hh = String(Math.floor(this.state.timeOfDay)).padStart(2, '0');
         const mm = String(Math.floor((this.state.timeOfDay % 1) * 60)).padStart(2, '0');
-        this.pdaMeta.textContent = `DAY ${this.state.day} • ${hh}:${mm} • LVL ${this.state.leveling.level} • ${this.state.scrap} SCRAP`;
+        this.pdaMeta.innerHTML = `${pixelIcon('clock')} Day ${this.state.day} <b>${hh}:${mm}</b>`;
 
         if (this.activeTab === 'items') this._renderItemsTab();
         else if (this.activeTab === 'stats') this._renderStatsTab();
+        else if (this.activeTab === 'signals') this._renderSignalsTab();
         else this._renderArchiveTab();
+    }
+
+    // Left and right switch screens on the tab strip, or examine adjacent items.
+    stepSelection(step) {
+        const current = document.activeElement;
+        if (!current?.matches('.pda-tab-btn, .pack-slot')) return false;
+        const onTabs = current.matches('.pda-tab-btn');
+        const choices = [...this.pdaEl.querySelectorAll(onTabs ? '.pda-tab-btn' : 'button.pack-slot')];
+        const next = choices[(choices.indexOf(current) + step + choices.length) % choices.length];
+        next.focus();
+        next.click();
+        return true;
+    }
+
+    _portrait() {
+        const st = this.state;
+        const { level, xp, nextXp } = st.leveling;
+        const tracks = [
+            ['heart', 'Health', Math.ceil(st.player.hp), st.player.maxHp],
+            ['food', 'Food', Math.ceil(st.hunger), 100],
+            ['moon', 'Rest', Math.ceil(st.fatigue), 100],
+        ];
+        const meter = (value, max) => `<div class="meter"><i style="width:${Math.min(100, 100 * value / max)}%"></i></div>`;
+        return `<aside class="dossier">
+            <div class="identity">
+                <div class="hero-photo"></div>
+                <div class="hero-details">
+                    <strong>Level ${String(level).padStart(2,'0')}</strong>
+                    <div>${st.getAlignmentTitle()}</div>
+                    <div class="xp-line"><span>XP</span> ${xp} / ${nextXp}</div>
+                    ${meter(xp, nextXp)}
+                </div>
+            </div>
+            <div class="vital-list">
+                ${tracks.map(([icon, label, value, max]) =>
+                    `<div class="vital ${icon}">${pixelIcon(icon)}<b>${label}</b>${meter(value, max)}<span>${value}<small>/${max}</small></span></div>`).join('')}
+            </div>
+            <h3 class="pda-sec-title">Field log</h3>
+            <dl class="resources">
+                <div><dt><span class="px-icon" style="${this._iconStyle('scrap')}"></span>Scrap</dt><dd>${st.scrap}</dd></div>
+                <div><dt><span class="px-icon" style="${this._iconStyle('star_fragment')}"></span>Star fragments</dt><dd>${st.getFlag('star_fragments') || 0}</dd></div>
+                <div><dt>${pixelIcon('signals')}Radio fragments</dt><dd>${st.getFlag('broadcast_fragments') || 0}/7</dd></div>
+                <div><dt>${pixelIcon('companion')}Companion</dt><dd>${st.activeCompanion ? 'Rook' : 'Solo'}</dd></div>
+            </dl>
+        </aside>`;
     }
 
     _renderItemsTab() {
         const entries = Object.entries(this.state.items).filter(([, qty]) => qty > 0);
-        const itemRows = entries.length === 0
-            ? '<div class="pda-empty">Pack is empty. Scavenge crates or trade at settlement stalls.</div>'
-            : entries.map(([name, qty]) => {
-                const food = FOOD_ITEMS[name];
-                const key = KEY_ITEMS[name];
-                const iconKey = food?.icon || key?.icon || 'scrap';
-                const desc = food?.desc || key?.desc || 'Salvaged wasteland item.';
-                const canUse = !!food || (name === 'Stim Pack' && this.state.player.hp < this.state.player.maxHp);
-                const btnLabel = food ? 'EAT' : 'USE';
-                return `
-                    <div class="pda-item-row">
-                        <span class="px-icon" style="${this._iconStyle(iconKey)}"></span>
-                        <div class="pda-item-info">
-                            <div class="pda-item-name">${name} <span class="qty-badge">×${qty}</span></div>
-                            <div class="pda-item-desc">${desc}</div>
-                        </div>
-                        ${canUse ? `<button class="mini-btn" data-use-item="${name}">${btnLabel}</button>` : ''}
-                    </div>
-                `;
-            }).join('');
-
-        const implantsHtml = this.state.implants.length === 0
-            ? '<div class="pda-empty">No cyberware installed yet. Visit Ironworks-9, Rust Haven Workshop, or Central Tech Lab.</div>'
-            : this.state.implants.map(imp => {
-                const bonusText = Object.entries(imp.bonuses).map(([s, v]) => `+${v} ${s.toUpperCase()}`).join(', ');
-                return `<div class="pda-chip"><span class="px-icon sm" style="${this._iconStyle('implant')}"></span><span><strong>${imp.name}</strong> <em>${bonusText}</em></span></div>`;
-            }).join('');
-
-        const starCount = this.state.getFlag('star_fragments') || 0;
-        const radioCount = this.state.getFlag('broadcast_fragments') || 0;
-
-        this.pdaBody.innerHTML = `
-            <div class="pda-split">
-                <div class="pda-col">
-                    <h3 class="pda-sec-title">BACKPACK & CONSUMABLES</h3>
-                    <div class="pda-list">${itemRows}</div>
-                </div>
-                <div class="pda-col">
-                    <h3 class="pda-sec-title">FIELD SUMMARY</h3>
-                    <div class="pda-summary-grid">
-                        <div class="summary-card"><span>SCRAP</span><strong>${this.state.scrap}</strong></div>
-                        <div class="summary-card"><span>STAR FRAGS</span><strong>${starCount}</strong></div>
-                        <div class="summary-card"><span>RADIO FRAGS</span><strong>${radioCount}/7</strong></div>
-                        <div class="summary-card"><span>COMPANION</span><strong>${this.state.activeCompanion ? 'ROOK' : 'SOLO'}</strong></div>
-                    </div>
-                    <h3 class="pda-sec-title" style="margin-top:14px;">INSTALLED CYBERWARE (${this.state.implants.length})</h3>
-                    <div class="pda-chips">${implantsHtml}</div>
-                </div>
-            </div>
-        `;
-
-        this.pdaBody.querySelectorAll('[data-use-item]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                const name = btn.dataset.useItem;
-                if (FOOD_ITEMS[name]) {
-                    this.state.eatFood(name);
-                    this.audio.play('eat');
-                } else if (name === 'Stim Pack') {
-                    this.state.removeItem('Stim Pack', 1);
-                    this.state.heal(35);
-                    this.audio.play('heal');
-                }
-                this.renderPDA();
-                this.onRefreshHud?.();
-            });
+        if (!this.state.hasItem(this.selectedItem)) this.selectedItem = entries[0]?.[0] ?? null;
+        const slots = entries.map(([name, qty], i) => {
+            const key = FOOD_ITEMS[name]?.icon || KEY_ITEMS[name]?.icon || 'scrap';
+            return `<button class="pack-slot" data-slot="${i}" aria-pressed="${name === this.selectedItem}" aria-label="${name}, ${qty}">
+                <span class="px-icon" style="${this._iconStyle(key)}"></span>
+                <span class="stack-size">×${qty}</span>
+            </button>`;
         });
+        // Spare spaces are visual guides. The grid grows with inventory.
+        while (slots.length < 12 || slots.length % 6) slots.push('<span class="pack-slot spare" aria-hidden="true"></span>');
+        const implants = this.state.implants.map(imp => {
+            const bonuses = Object.entries(imp.bonuses).map(([s, v]) => `+${v} ${s.toUpperCase()}`).join(', ');
+            return `<div class="pda-chip"><span class="px-icon" style="${this._iconStyle('implant')}"></span><span><strong>${imp.name}</strong> <em>${bonuses}</em></span></div>`;
+        });
+        const count = entries.reduce((total, [, qty]) => total + qty, 0);
+        this.pdaBody.innerHTML = `
+            <div class="loadout">
+                ${this._portrait()}
+                <div class="pack">
+                    <h3 class="pda-sec-title">Backpack <small>${count} ${count === 1 ? 'item' : 'items'}</small></h3>
+                    <div class="pack-grid">${slots.join('')}</div>
+                    <div class="inspection" aria-live="polite"></div>
+                    <h3 class="pda-sec-title">Cyberware <small>${implants.length} installed</small></h3>
+                    <div class="pda-chips">${implants.join('') || `<div class="implant-empty">${pixelIcon('chip')}<div>Install implants at Ironworks-9, Rust Haven Workshop or Central Tech Lab.</div></div>`}</div>
+                </div>
+            </div>`;
+        const buttons = this.pdaBody.querySelectorAll('button.pack-slot');
+        for (const button of buttons) {
+            button.onclick = () => {
+                this.audio.play('ui_click');
+                this.selectedItem = entries[button.dataset.slot][0];
+                for (const slot of buttons) slot.setAttribute('aria-pressed', String(slot === button));
+                this._inspectItem();
+            };
+        }
+        this._inspectItem();
+    }
+
+    _inspectItem() {
+        const view = this.pdaBody.querySelector('.inspection');
+        const name = this.selectedItem;
+        if (!name) {
+            view.innerHTML = `${pixelIcon('pack')}<div><strong>Empty pack</strong><p>Search supply crates or trade at a settlement.</p></div>`;
+            return;
+        }
+        const food = FOOD_ITEMS[name];
+        const item = food || KEY_ITEMS[name];
+        const stim = name === 'Stim Pack';
+        const canUse = food || (stim && this.state.player.hp < this.state.player.maxHp);
+        const effects = [
+            ['heart', 'HP', item?.hp], ['food', 'Food', food?.hunger], ['moon', 'Rest', food?.fatigue]
+        ].filter(([, , value]) => value);
+        view.innerHTML = `
+            <span class="px-icon" style="${this._iconStyle(item?.icon || 'scrap')}"></span>
+            <div><strong>${name}</strong><p>${item?.desc || 'Salvaged wasteland item.'}</p>
+                ${effects.length ? `<div class="effects">${effects.map(([icon, label, value]) =>
+                    `<span class="${icon}">${pixelIcon(icon)}+${value} ${label}</span>`).join('')}</div>` : ''}
+            </div>
+            ${canUse ? `<button class="mini-btn" data-use-item="${name}">${food ? 'Eat' : 'Use'}</button>` : ''}`;
+        if (!canUse) return;
+        view.querySelector('button').onclick = () => {
+            if (food) {
+                this.state.eatFood(name);
+                this.audio.play('eat');
+            } else {
+                this.state.removeItem(name, 1);
+                this.state.heal(item.hp);
+                this.audio.play('heal');
+            }
+            this.renderPDA();
+            this.onRefreshHud?.();
+            // Return to a slot so another press cannot consume the next item.
+            const focus = this.pdaBody.querySelector('.pack-slot[aria-pressed="true"]') || this.pdaEl.querySelector('.pda-tab-btn.active');
+            focus.focus({ preventScroll: true });
+        };
     }
 
     _renderStatsTab() {
@@ -245,7 +308,7 @@ export class PDAManager {
         const echoButtons = ECHO_ARCHIVE.map((e) => {
             const owned = echoes.includes(e.id);
             const active = this.selectedEchoIdx === e.id;
-            return `<button class="echo-pill ${owned ? 'owned' : 'locked'} ${active ? 'active' : ''}" data-echo-id="${e.id}" ${owned ? '' : 'disabled'}>${owned ? String(e.id + 1).padStart(2, '0') : '??'}</button>`;
+            return `<button class="echo-pill ${owned ? 'owned' : 'locked'} ${active ? 'active' : ''}" data-echo-id="${e.id}" ${owned ? '' : 'disabled'}>${owned ? String(e.id + 1).padStart(2, '0') : '–'}</button>`;
         }).join('');
 
         const selectedEcho = this.selectedEchoIdx !== null && echoes.includes(this.selectedEchoIdx)
@@ -253,7 +316,7 @@ export class PDAManager {
             : null;
 
         const shardHtml = shards.length === 0
-            ? '<div class="pda-empty">No Singularity Shards recovered yet. Explore wasteland ruins and vaults!</div>'
+            ? `<div class="shard-display"><span class="px-icon" style="${this._iconStyle('shard')}"></span></div><div class="pda-empty">Search wasteland ruins and vaults for the first shard.</div>`
             : shards.map((sid, i) => `
                 <div class="vision-card">
                     <span class="px-icon sm" style="${this._iconStyle('shard')}"></span>
@@ -271,7 +334,7 @@ export class PDAManager {
                             ? `<div class="echo-title">${selectedEcho.title}</div><p>${selectedEcho.text}</p>`
                             : '<div class="pda-empty">Recover Echo Logs from wasteland crates, crashed drones, and Sister Static to read them here.</div>'}
                     </div>
-                    <h3 class="pda-sec-title" style="margin-top:12px;">ACHIEVEMENTS (${achList.length}/21)</h3>
+                    <h3 class="pda-sec-title" style="margin-top:12px;">ACHIEVEMENTS (${achList.length})</h3>
                     <div class="ach-list">${achList.length ? achList.map(a => `<span class="ach-tag">★ ${a.title}</span>`).join('') : '<span class="pda-empty">None unlocked yet.</span>'}</div>
                 </div>
                 <div class="pda-col">
@@ -290,8 +353,54 @@ export class PDAManager {
         });
     }
 
+    _renderSignalsTab() {
+        const owned = this.state.collectibles.signals;
+        const next = missingSignal(this.state);
+        const id = next ? 'nightShift' : 'openChannel';
+        const target = next ? signalTarget(next) : 'nodeZero';
+        const list = SIGNALS.map((tape, i) => {
+            const found = owned.includes(tape.id);
+            return `<div class="tape ${found ? 'recovered' : ''}">
+                <strong>0${i+1} &nbsp; ${found ? tape.title : 'No reception'}</strong>
+                <small>${tape.place}</small>
+                ${found ? `<p>“${tape.text}”</p>` : ''}
+            </div>`;
+        }).join('');
+        const pinned = this.state.pinnedQuestId === id && !this.state.getFlag('waypoint');
+        this.pdaBody.innerHTML = `
+            <div class="pda-split signal-log">
+                <div class="pda-col">
+                    <h3 class="pda-sec-title">The Night Shift &nbsp; ${owned.length}/${SIGNALS.length}</h3>
+                    <div class="tape-reader">
+                        <div class="waveform" aria-hidden="true"></div>
+                        <p>${next ? 'Use a pulse scan near the gold signal at ' + next.place + '.' : 'Mara’s broadcast is complete. Open the channel at Node Zero to hear the reply.'}</p>
+                        <button class="mini-btn" id="pin-tape">${pinned ? 'TRACKED' : 'TRACK ' + (next ? 'SIGNAL' : 'NODE ZERO')}</button>
+                    </div>
+                    <h3 class="pda-sec-title">Scanner upgrades</h3>
+                    <div class="tape ${owned.length >= 2 ? 'recovered' : ''}">
+                        <strong>${owned.length >= 2 ? 'ONLINE' : '2 SIGNALS'} &nbsp; Wideband</strong>
+                        <p>Extend scan range from 9 to 14 tiles and reveal more of the map.</p>
+                    </div>
+                    <div class="tape ${owned.length >= 4 ? 'recovered' : ''}">
+                        <strong>${owned.length >= 4 ? 'ONLINE' : '4 SIGNALS'} &nbsp; Slipstream</strong>
+                        <p>Move 30% faster for three seconds after each scan.</p>
+                    </div>
+                </div>
+                <div class="pda-col">${list}</div>
+            </div>`;
+        document.getElementById('pin-tape').onclick = () => {
+            if (!this.state.quests[id]) this.state.updateQuest(id, 'active', 'Scan near ' + next.place + '.', 'The Night Shift', target);
+            this.state.pinnedQuestId = id;
+            this.state.setFlag('waypoint', null);
+            this.audio.play('ui_click');
+            this.closeAll();
+        };
+    }
+
     renderJournal() {
         const list = Object.values(this.state.quests);
+        const activeCount = list.filter(q => q.status === 'active').length;
+        document.getElementById('quest-count').textContent = `${activeCount} active · ${list.length - activeCount} complete`;
         if (list.length === 0) {
             this.journalList.innerHTML = '<div class="pda-empty">No active missions yet.</div>';
             return;
@@ -300,11 +409,11 @@ export class PDAManager {
         list.sort((a, b) => (a.status === 'active' ? -1 : 1) - (b.status === 'active' ? -1 : 1));
         this.journalList.innerHTML = list.map((q) => {
             const active = q.status === 'active';
-            const pinned = this.state.pinnedQuestId === q.id && active;
+            const pinned = this.state.pinnedQuestId === q.id && active && !this.state.getFlag('waypoint');
             return `
                 <div class="quest-card ${active ? 'active' : 'done'} ${pinned ? 'pinned' : ''}">
                     <div class="quest-head">
-                        <strong>${active ? (pinned ? '◈ ' : '◇ ') : '✓ '}${q.title}</strong>
+                        <strong>${active ? pixelIcon(pinned ? 'pin' : 'journal') : '✓ '}${q.title}</strong>
                         ${active
                             ? `<button class="mini-btn" data-pin-quest="${q.id}">${pinned ? 'TRACKED' : 'PIN'}</button>`
                             : '<span class="done-badge">COMPLETE</span>'}
@@ -317,6 +426,7 @@ export class PDAManager {
         this.journalList.querySelectorAll('[data-pin-quest]').forEach((btn) => {
             btn.addEventListener('click', () => {
                 this.state.pinnedQuestId = btn.dataset.pinQuest;
+                this.state.setFlag('waypoint', null);
                 this.audio.play('ui_click');
                 this.renderJournal();
                 this.onRefreshHud?.();

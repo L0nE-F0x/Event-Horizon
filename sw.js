@@ -1,7 +1,7 @@
 // ============================================================
 // Event Horizon — Service Worker (Offline Static Cache)
 // ============================================================
-const CACHE_NAME = 'event-horizon-v43'; // tools/package.mjs stamps a content hash here for releases
+const CACHE_NAME = 'event-horizon-v45'; // tools/package.mjs stamps a content hash here for releases
 const NETWORK_TIMEOUT_MS = 4000;
 // After one request stalls, answer from the cache at once for a while instead of making
 // every later wave of module imports wait out its own timeout
@@ -12,6 +12,15 @@ const CORE_ASSETS = [
     './index.html',
     './manifest.json',
     './styles/main.css',
+    './styles/title.css',
+    './styles/field.css',
+    './assets/fonts/jersey.woff2',
+    './assets/art/ui/chassis.svg',
+    './assets/art/ui/dusk.svg',
+    './src/ui/PixelIcon.js',
+    './assets/fonts/chakra.woff2',
+    './assets/fonts/plex.woff2',
+    './src/render/TitleScene.js',
     './src/main.js',
     './src/config/constants.js',
     './src/core/AssetLoader.js',
@@ -21,12 +30,16 @@ const CORE_ASSETS = [
     './src/world/WorldBlueprint.js',
     './src/world/WorldGenerator.js',
     './src/world/MapValidator.js',
+    './src/world/Navigation.js',
     './src/lore/LoreData.js',
+    './src/lore/Endings.js',
     './src/lore/NPCRegistry.js',
     './src/lore/Encounters.js',
+    './src/gameplay/Scanner.js',
     './src/gameplay/EntitySystem.js',
     './src/gameplay/CombatSystem.js',
     './src/render/LightingSystem.js',
+    './src/render/FieldEffects.js',
     './src/render/ParticleSystem.js',
     './src/render/Renderer.js',
     './src/ui/MapOverlay.js',
@@ -70,7 +83,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
     event.waitUntil(
         caches.keys().then((names) =>
-            Promise.all(names.filter((n) => n !== CACHE_NAME).map((n) => caches.delete(n))),
+            Promise.all(names.filter((n) => n.startsWith('event-horizon-') && n !== CACHE_NAME).map((n) => caches.delete(n))),
         ),
     );
     self.clients.claim();

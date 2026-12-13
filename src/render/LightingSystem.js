@@ -41,7 +41,7 @@ export class LightingSystem {
 
     getAmbientRGB(timeOfDay, biome, weather) {
         if (biome === 'indoor') {
-            return [178, 188, 206]; // Moody cool-slate interior lit cleanly by warm lamps/terminals
+            return [113, 144, 178]; // Moody cool-slate interior lit cleanly by warm lamps/terminals
         }
         if (biome === 'indoor_anomaly') {
             return [135, 108, 178]; // Deep mystical violet interior
@@ -162,7 +162,7 @@ export class LightingSystem {
             const L = this.lights[i];
             if (L.intensity < 0.4) continue;
             const coreR = L.radius * 0.34;
-            const alpha = Math.min(0.24, L.intensity * (0.1 + nightBoost * 0.14));
+            const alpha = Math.min(0.33, L.intensity * (0.12 + nightBoost * 0.25));
             const grad = targetCtx.createRadialGradient(L.x, L.y, 0, L.x, L.y, coreR);
             grad.addColorStop(0, `rgba(${L.r},${L.g},${L.b},${alpha.toFixed(3)})`);
             grad.addColorStop(1, `rgba(${L.r},${L.g},${L.b},0)`);

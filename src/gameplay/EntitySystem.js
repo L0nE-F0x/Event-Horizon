@@ -270,6 +270,11 @@ export class EntitySystem {
         if (best) return best;
         const propHit = this._findInteractableProp(player, map);
         if (propHit) return propHit;
+        // In the first room a player walking along the counter can use the
+        // highlighted terminal even if their last step was sideways.
+        if (map.id === 'hab' && Math.hypot(player.x - 6.5, player.y - 1.5) < 1.25) {
+            return { kind: 'prop', prop: PROP.TERMINAL_HAB, tx: 6, ty: 1, x: 6.5, y: 1.5, label: 'HAB TERMINAL' };
+        }
         const c = this.companion;
         if (c && Math.hypot(c.x - player.x, c.y - player.y) < radius) {
             return { kind: 'npc', entity: c, x: c.x, y: c.y, label: c.name };

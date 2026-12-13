@@ -2,7 +2,7 @@
 // Event Horizon — Master Configuration & Single Source of Truth
 // ============================================================
 
-export const GAME_VERSION = '1.1.0';
+export const GAME_VERSION = '1.2.0';
 
 // Singularity Shards needed for the true ending (13 exist across the continent)
 export const SHARD_GOAL = 12;
@@ -231,6 +231,7 @@ export const DEFAULT_BINDINGS = {
     attack: 'KeyF',
     dash: 'ShiftLeft',
     gadget: 'KeyQ',
+    scan: 'KeyR',
     inventory: 'KeyI',
     journal: 'KeyJ',
     map: 'KeyM',

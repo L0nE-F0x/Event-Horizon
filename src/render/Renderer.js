@@ -4,6 +4,7 @@
 // Dynamic colored lighting + crisp nearest-neighbor pixel scaling
 // ============================================================
 import { TILE_PX, GROUND, PROP, DECAL } from '../config/constants.js';
+import { drawHull, drawTrail, drawSurvey } from './FieldEffects.js';
 import { LightingSystem } from './LightingSystem.js';
 
 // Exact atlas coordinates matching tools/build_art.py
@@ -457,6 +458,13 @@ export class Renderer {
         ctx.fillStyle = map.biome === 'indoor_anomaly' ? '#120820' : '#080b12';
         ctx.fillRect(0, 0, this.viewW, this.viewH);
 
+        if (isIndoor) {
+            if (!this.hull || this.hull.width !== this.viewW || this.hull.height !== this.viewH) {
+                this.hull = drawHull(this.viewW, this.viewH);
+            }
+            ctx.drawImage(this.hull, 0, 0);
+        }
+
         // Trauma-squared screen shake (decays smoothly, zero drift!)
         let shakeX = 0, shakeY = 0;
         if (this.trauma > 0 && state.settings.screenShake && !state.settings.reducedMotion) {
@@ -523,6 +531,11 @@ export class Renderer {
                     ctx.fillRect(sx, sy, tsp, tsp);
                 }
             }
+        }
+
+        const ox = halfW - camX * tsp, oy = halfH - camY * tsp;
+        if (state.settings.showWaypoints && !state.settings.zeroHud) {
+            drawTrail(ctx, this.nav, this.scanner.pulse, ox, oy, tsp, this.time, state.settings.reducedMotion);
         }
 
         // 2. PASS 2 — Collect Lighting & Y-Sorted 2.5D Render Queue
@@ -962,6 +975,7 @@ export class Renderer {
 
         // 5. PASS 5 — Contextual In-World Prompts & Building Nameplates (Hidden in Zero-HUD mode)
         if (!state.settings.zeroHud) {
+            drawSurvey(ctx, map, state, this.scanner, this.nav, ox, oy, tsp, this.time, interactPrompt);
             if (nearbyBuildingLabel) {
                 const bx = Math.round((nearbyBuildingLabel.x - camX) * tsp + halfW);
                 const by = Math.round((nearbyBuildingLabel.y - camY) * tsp + halfH);
@@ -969,7 +983,9 @@ export class Renderer {
             }
             if (interactPrompt) {
                 const ix = Math.round((interactPrompt.x - camX) * tsp + halfW);
-                const iy = Math.round((interactPrompt.y - camY) * tsp + halfH - 42 * this.zoom);
+                const top = Math.round((interactPrompt.y - camY) * tsp + halfH - 42 * this.zoom);
+                // At a north wall the status strip can cover an overhead label.
+                const iy = top < 100 ? Math.round(oy + (interactPrompt.y + .6) * tsp) : top;
                 this._drawWorldPrompt(ctx, ix, iy, interactPrompt.key, interactPrompt.label);
             }
         }
@@ -1128,8 +1144,10 @@ export class Renderer {
     _drawWorldPrompt(ctx, x, y, keyLabel, textLabel) {
         const text = `[${keyLabel}] ${textLabel}`;
         ctx.save();
-        ctx.font = '700 12px "Courier New", monospace';
+        ctx.font = '700 13px Chakra, monospace';
         const tw = ctx.measureText(text).width;
+        x = Math.min(this.viewW - tw / 2 - 12, Math.max(tw / 2 + 12, x));
+        y = Math.max(20, y);
         const padX = 9;
         const bw = tw + padX * 2;
         const bh = 22;

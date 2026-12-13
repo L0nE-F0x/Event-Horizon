@@ -56,6 +56,7 @@ export class InputManager {
 
     _bindWindowEvents() {
         window.addEventListener('keydown', (e) => {
+            if (e.defaultPrevented) return;
             const tag = e.target?.tagName;
             if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
                 // Escape still closes menus while a settings control has focus
@@ -68,10 +69,10 @@ export class InputManager {
             const firstPress = !this.keysDown.has(e.code);
             this.keysDown.add(e.code);
 
-            // Number keys 1-8 for dialogue choices
+            // Number keys 1-9 and 0 for dialogue choices
             if (firstPress && e.code.startsWith('Digit')) {
                 const n = Number(e.code.slice(5));
-                if (n >= 1 && n <= 8) this._fireAction(`choice_${n}`);
+                if (n >= 0 && n <= 9) this._fireAction(`choice_${n || 10}`);
             }
             if (firstPress && e.code === 'Enter') {
                 this._fireAction('confirm');
@@ -89,6 +90,10 @@ export class InputManager {
         window.addEventListener('keyup', (e) => {
             this.keysDown.delete(e.code);
         });
+
+        window.addEventListener('pointerdown', e => {
+            this.device = e.pointerType === 'touch' ? 'touch' : 'keyboard';
+        }, true);
 
         // Listen for pointer release on WINDOW (not canvas) so releases over overlays never get stuck
         window.addEventListener('pointerup', (e) => {
@@ -267,7 +272,7 @@ export class InputManager {
         // Standard mapping: 0=A interact/select, 1=B dash/back, 2=X attack, 3=Y gadget,
         // 4/5 bumpers PDA/journal, 8=Back map, 9=Start pause, 12-15 D-pad menu navigation
         const map = {
-            0: 'interact', 1: 'pad_b', 2: 'attack', 3: 'gadget', 4: 'inventory', 5: 'journal',
+            0: 'interact', 1: 'pad_b', 2: 'attack', 3: 'gadget', 4: 'inventory', 5: 'journal', 7: 'scan',
             8: 'map', 9: 'pause', 12: 'nav_up', 13: 'nav_down', 14: 'nav_left', 15: 'nav_right',
         };
         const fired = [];

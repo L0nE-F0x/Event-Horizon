@@ -4,49 +4,15 @@
  * Drives real browser navigation, real clicks, real keyboard presses, verifies state,
  * checks console/network errors, and captures full-viewport PNGs at 1280x720.
  */
-import http from 'node:http';
+import { startServer } from './serve.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
 
 const ROOT = path.resolve(process.argv[2] || '.');
 const OUT_DIR = path.resolve(process.argv[3] || '/tmp/eh_captures');
 fs.mkdirSync(OUT_DIR, { recursive: true });
-
-const MIME = {
-    '.html': 'text/html; charset=utf-8',
-    '.js': 'application/javascript; charset=utf-8',
-    '.css': 'text/css; charset=utf-8',
-    '.png': 'image/png',
-    '.webp': 'image/webp',
-    '.jpg': 'image/jpeg',
-    '.ico': 'image/x-icon',
-    '.json': 'application/json',
-};
-
-function startServer() {
-    return new Promise((resolve) => {
-        const server = http.createServer((req, res) => {
-            const urlPath = (req.url || '/').split('?')[0];
-            const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-            const filePath = path.join(ROOT, rel);
-            if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-                res.writeHead(404);
-                res.end('Not Found');
-                return;
-            }
-            const ext = path.extname(filePath).toLowerCase();
-            res.writeHead(200, {
-                'Content-Type': MIME[ext] || 'application/octet-stream',
-                'Cache-Control': 'no-store',
-            });
-            fs.createReadStream(filePath).pipe(res);
-        });
-        server.listen(0, '127.0.0.1', () => {
-            resolve({ server, port: server.address().port });
-        });
-    });
-}
 
 class CDPClient {
     constructor(wsUrl) {
@@ -57,6 +23,7 @@ class CDPClient {
         this.consoleErrors = [];
         this.exceptions = [];
         this.failedRequests = [];
+        this.urls = new Map();
     }
 
     async connect() {
@@ -76,8 +43,10 @@ class CDPClient {
                     this.consoleErrors.push(msg.params.args.map(a => a.value || a.description).join(' '));
                 } else if (msg.method === 'Runtime.exceptionThrown') {
                     this.exceptions.push(msg.params.exceptionDetails?.exception?.description || msg.params.exceptionDetails?.text || 'Unknown exception');
+                } else if (msg.method === 'Network.requestWillBeSent') {
+                    this.urls.set(msg.params.requestId, msg.params.request.url);
                 } else if (msg.method === 'Network.loadingFailed') {
-                    this.failedRequests.push(`${msg.params.errorText} (${msg.params.type})`);
+                    this.failedRequests.push(`${msg.params.errorText} (${msg.params.type}) ${this.urls.get(msg.params.requestId)}`);
                 }
             }
         });
@@ -134,20 +103,25 @@ class CDPClient {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-    const { server, port } = await startServer();
+    const { server, port } = await startServer(ROOT);
     const url = `http://127.0.0.1:${port}/`;
     const debugPort = 9222 + Math.floor(Math.random() * 500);
 
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'eh-test-'));
     const chrome = spawn('chromium', [
+        `--user-data-dir=${profile}`,
         '--headless=new',
+        '--no-first-run',
+        '--no-default-browser-check',
         `--remote-debugging-port=${debugPort}`,
         '--window-size=1280,720',
         '--no-sandbox',
-        '--disable-gpu-sandbox',
-        '--use-gl=angle',
-        '--use-angle=swiftshader',
-        '--enable-unsafe-swiftshader',
-        '--autoplay-policy=no-user-gesture-required',
+        '--disable-gpu',
+        '--disable-background-timer-throttling',
+        '--disable-renderer-backgrounding',
+        '--disable-background-networking',
+        '--disable-extensions',
+        '--autoplay-policy=user-gesture-required',
         '--disable-dev-shm-usage',
         'about:blank',
     ], { stdio: 'ignore' });
@@ -172,12 +146,14 @@ async function main() {
         const cdp = new CDPClient(pageWsUrl);
         await cdp.connect();
         await cdp.send('Page.enable');
+        await cdp.send('Page.bringToFront');
+        await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
         await cdp.send('Runtime.enable');
         await cdp.send('Network.enable');
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
 
         await cdp.send('Page.navigate', { url });
-        // Wait until all 19 Nano Banana 3 assets finish loading and boot veil hides
+        // Wait until all startup assets finish loading and boot veil hides
         let st = null;
         for (let i = 0; i < 60; i++) {
             st = await cdp.evalJS('window.__EH ? window.__EH.getState() : null');
@@ -200,7 +176,16 @@ async function main() {
         report.captures.title = await cdp.screenshot('01_title_screen');
         report.checks.push({ name: 'Title Screen Cold Load', ok: st.phase === 'title', assets: `${st.loadedAssets}/${st.totalAssets}` });
 
-        // 2. Click ENTER WASTELAND -> verify Habitation Pod 04
+        const titleArt = await cdp.evalJS(`(() => {
+            const mark = document.querySelector('.game-title svg');
+            return mark?.getBBox().width > 80 && mark.clientWidth > 250 &&
+                document.querySelector('.title-backdrop')?.naturalWidth > 1000 &&
+                document.querySelector('#btn-new-game.selected')?.offsetHeight > 0 &&
+                document.fonts.check('700 16px Chakra');
+        })()`);
+        report.checks.push({ name: 'Rendered title mark, skyline, type and New Game selection', ok: !!titleArt });
+
+        // 2. Click NEW GAME -> verify Habitation Pod 04
         await cdp.clickSelector('#btn-new-game');
         await sleep(900);
         const habState = await cdp.evalJS('window.__EH.getState()');
@@ -272,6 +257,27 @@ async function main() {
         await cdp.pressKey('KeyI', 'i', 80);
         await sleep(250);
         report.captures.pda = await cdp.screenshot('05_pda_pack');
+        const packReady = await cdp.evalJS(`(() => {
+            const pack = document.querySelector('#pda-body');
+            const slot = pack.querySelector('button.pack-slot[aria-pressed=true]');
+            return !!slot && pack.scrollWidth <= pack.clientWidth && document.fonts.check('24px Jersey') &&
+                pack.querySelectorAll('.effects span').length === 3 &&
+                pack.querySelector('.inspection strong').textContent === 'Ration Pack' &&
+                getComputedStyle(pack.parentElement).borderImageSource.includes('chassis.svg');
+        })()`);
+        report.checks.push({ name: 'PDA renders the selected ration, its three effects and the terminal frame', ok: packReady });
+        await cdp.pressKey('ArrowRight', 'ArrowRight');
+        const statsOpen = await cdp.evalJS(`document.activeElement.dataset.tab === 'stats' &&
+            document.querySelectorAll('#pda-body [data-up-stat]').length === 4`);
+        report.captures.stats = await cdp.screenshot('05b_pda_stats');
+        await cdp.pressKey('ArrowLeft', 'ArrowLeft');
+        const packActive = await cdp.evalJS("document.activeElement.dataset.tab === 'items'");
+        report.checks.push({ name: 'PDA arrows change tabs and retain keyboard focus', ok: statsOpen && packActive });
+        await cdp.clickSelector('[data-use-item="Ration Pack"]');
+        const emptyPack = await cdp.evalJS(`document.querySelector('.inspection strong').textContent === 'Empty pack' &&
+            !document.querySelector('#pda-body [data-use-item], button.pack-slot') &&
+            document.activeElement.dataset.tab === 'items'`);
+        report.checks.push({ name: 'Last ration clears the slot, action and selection', ok: emptyPack });
         await cdp.pressKey('KeyI', 'i', 80);
         await sleep(200);
 
@@ -312,6 +318,15 @@ async function main() {
         // 9. Test Pause -> Field Manual (Controls modal) & Zero-HUD toggle [H]
         await cdp.pressKey('KeyP', 'p', 80);
         await sleep(200);
+        report.captures.pause = await cdp.screenshot('08b_pause');
+        await cdp.clickSelector('#pause-settings');
+        await sleep(150);
+        report.captures.settings = await cdp.screenshot('08c_settings');
+        const hasControls = await cdp.evalJS(`document.querySelectorAll('#settings-form [data-setting]').length === 12
+            && document.querySelectorAll('#settings-form section').length === 4`);
+        await cdp.clickSelector('#settings-close');
+        report.checks.push({ name: 'Settings groups include all controls and close back to pause',
+            ok: hasControls && await cdp.evalJS("document.activeElement.id === 'pause-resume'") });
         await cdp.clickSelector('#pause-controls');
         await sleep(200);
         const ctrlVisible = await cdp.evalJS('!document.getElementById("controls-modal").classList.contains("hidden")');
@@ -398,6 +413,105 @@ async function main() {
         report.captures.ending = await cdp.screenshot('10_ending_epilogue');
         report.checks.push({ name: 'Ending Epilogue Triggered Cleanly', ok: endVisible });
 
+        // Begin another run through the real menu. The existing save must be
+        // protected until the user explicitly chooses the destructive action.
+        const state = () => cdp.evalJS('window.__EH.getState()');
+        const click = selector => cdp.clickSelector(selector);
+        const key = (code, value) => cdp.pressKey(code, value, 65);
+        const visible = selector => cdp.evalJS(`!!document.querySelector(${JSON.stringify(selector)})?.offsetWidth`);
+        await click('#end-title');
+        await click('#btn-endings');
+        const gallery = await cdp.evalJS('document.querySelectorAll("#archive-list .recovered").length');
+        await click('#archive-close');
+        report.checks.push({ name: 'Ending archive retains one epilogue and the live checkpoint', ok: gallery === 1 && await visible('#btn-continue') });
+        await click('#btn-continue');
+        await key('KeyP', 'p');
+        await click('#pause-exit');
+        await key('ArrowDown', 'ArrowDown');
+        const arrowSelectedNew = await cdp.evalJS("document.activeElement.id === 'btn-new-game'");
+        await click('#btn-new-game');
+        const confirmed = await visible('#new-modal');
+        await click('#new-cancel');
+        report.checks.push({ name: 'Keyboard navigation and overwrite guard', ok: arrowSelectedNew && confirmed && await visible('#btn-continue') });
+        await click('#btn-soundtrack');
+        await click('[data-track="desert"]');
+        await sleep(650);
+        const preview = (await state()).audio;
+        report.checks.push({ name: 'Soundtrack preview streams the selected recording', preview, ok: preview.music === 'desert' && preview.musicPlaying === 1 });
+        await key('Escape', 'Escape');
+        await click('#btn-new-game');
+        await click('#new-accept');
+        await sleep(450);
+        const fresh = await state();
+        await key('KeyR', 'r');
+        await sleep(250);
+        report.captures.scan = await cdp.screenshot('11_scan');
+        const firstScan = await state();
+        await key('KeyR', 'r');
+        const secondScan = await state();
+        report.checks.push({
+            name: 'First scan awards one transmission and respects cooldown',
+            xp: [fresh.xp, firstScan.xp, secondScan.xp],
+            seconds: [firstScan.scan.cooldown, secondScan.scan.cooldown],
+            ok: fresh.signals.length === 0 && firstScan.signals.join() === 'hab' &&
+                firstScan.xp === fresh.xp + 30 && secondScan.xp === firstScan.xp &&
+                secondScan.scan.cooldown < firstScan.scan.cooldown && secondScan.scan.cooldown > 0,
+        });
+        await key('KeyI', 'i');
+        await click('[data-tab="signals"]');
+        report.captures.signals = await cdp.screenshot('12_signals');
+        await click('#pin-tape');
+        await key('KeyM', 'm');
+        await click('#worldmap-canvas');
+        const pinned = await state();
+        report.captures.waypoint = await cdp.screenshot('13_waypoint');
+        await click('#clear-pin');
+        const restored = await state();
+        await key('KeyM', 'm');
+        report.checks.push({
+            name: 'Map tap plots a route and clearing it restores tracked signal',
+            ok: !!pinned.navigation.pin && pinned.navigation.steps > 0 && !restored.navigation.pin &&
+                restored.quest === 'nightShift' && restored.navigation.steps > 0 && restored.navigation.local.y === 8.5,
+        });
+
+        // Stage only travel. Every recovery, including the new ending, goes
+        // through gameplay inputs. Reload with half the tapes still missing.
+        const stages = [['world', 73, 102], ['cantina', 5, 5], ['echoDriftArchive', 4, 4],
+            ['heavenfall', 5, 5], ['observatory', 5, 5]];
+        const recovered = [];
+        for (const [map, x, y] of stages) {
+            await cdp.evalJS(`window.__EH.stageTeleport("${map}", ${x}, ${y})`);
+            await sleep(140);
+            await key('KeyR', 'r');
+            const current = await state();
+            recovered.push(current);
+            if (map === 'cantina') {
+                await cdp.send('Page.reload', { ignoreCache: true });
+                await sleep(300);
+                for (let i = 0; i < 50 && !await visible('#btn-continue'); i++) await sleep(100);
+                await click('#btn-continue');
+                await sleep(300);
+                const resumed = await state();
+                report.checks.push({ name: 'Resume retains tapes, XP and quest', ok: resumed.currentMap === 'cantina' &&
+                    resumed.signals.length === 3 && resumed.xp === current.xp && resumed.quest === 'nightShift' });
+            }
+        }
+        const complete = recovered.at(-1);
+        report.checks.push({ name: 'Wideband, Slipstream and final quest handoff',
+            ok: recovered.every((s, i) => s.signals.length === i + 2) && recovered[0].scan.radius === 14 &&
+                recovered[2].scan.stride === 1.3 && complete.quest === 'openChannel' });
+        await cdp.evalJS('window.__EH.stageTeleport("nodeZero", 5, 4)');
+        await sleep(180);
+        await key('KeyE', 'e');
+        const choices = await readChoices(4);
+        const channel = choices.findIndex(t => t.includes('[The Night Shift]'));
+        if (channel >= 0) await key('Digit' + (channel + 1), String(channel + 1));
+        await sleep(200);
+        const ending = await cdp.evalJS('document.querySelector("#end-modal .end-title")?.textContent');
+        report.captures.openChannel = await cdp.screenshot('14_open_channel');
+        report.checks.push({ name: 'Open Channel requires all six tapes', ok: !sealed.some(t => t.includes('[The Night Shift]')) &&
+            channel >= 0 && ending === 'OPEN CHANNEL' && await visible('#end-modal') });
+
         report.consoleErrors = cdp.consoleErrors;
         report.exceptions = cdp.exceptions;
         report.failedRequests = cdp.failedRequests;
@@ -407,8 +521,11 @@ async function main() {
         cdp.close();
         if (!report.allPassed) process.exitCode = 1;
     } finally {
+        const stopped = new Promise(resolve => chrome.once('exit', resolve));
         chrome.kill('SIGKILL');
+        if (chrome.exitCode === null && !chrome.signalCode) await stopped;
         server.close();
+        fs.rmSync(profile, { recursive: true, force: true, maxRetries: 4 });
     }
 }
 

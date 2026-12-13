@@ -7,7 +7,7 @@
 //   - Multi-map portal-graph BFS starting directly in Habitation Pod ->
 //     Compound -> Pass-Through Gatehouse -> Wasteland -> all 8 towns,
 //     all 19 POIs/Vaults, all 5 River Docks & all 3 Desert Logs
-//   - All 8 endings & >= 12 Singularity Shards reachable!
+//   - At least 12 Singularity Shards exist for the Symbiosis ending.
 // ============================================================
 import { GROUND, PROP, SOLID_PROPS } from '../config/constants.js';
 import { SETTLEMENTS, POIS, CAMPS, DESERT_LOGS } from './WorldBlueprint.js';

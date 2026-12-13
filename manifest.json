@@ -1,7 +1,7 @@
 {
     "name": "Event Horizon — A Singularity Pixel-Art RPG",
     "short_name": "Event Horizon",
-    "description": "Top-down cyberpunk wasteland pixel-art RPG featuring 5 factions, 42 sectors, real-time combat, companions, and 8 endings.",
+    "description": "Top-down cyberpunk wasteland pixel-art RPG featuring 5 factions, 42 sectors, real-time combat, companions, and 9 endings.",
     "start_url": ".",
     "scope": ".",
     "id": "event-horizon-rpg",

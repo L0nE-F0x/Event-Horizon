@@ -1,10 +1,11 @@
 // ============================================================
 // Event Horizon — Complete NPC & Quest Registry (70+ NPCs across 42 Maps)
 // Every NPC coordinate verified unobstructed; zero exploits;
-// ALL 14+ quests completable; ALL 8 endings reachable at NODE ZERO!
+// ALL 14+ quests completable; ALL 9 endings reachable at NODE ZERO!
 // ============================================================
 import { SETTLEMENTS, CAMPS } from '../world/WorldBlueprint.js';
 import { ECHO_ARCHIVE } from './LoreData.js';
+import { missingSignal } from '../gameplay/Scanner.js';
 import { SHARD_GOAL } from '../config/constants.js';
 
 export function buildNPCsByMap(maps, state, audio, helpers) {
@@ -1329,7 +1330,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
             }],
         }],
 
-        // === NODE ZERO — FIXED! VISIBLE, UNOBSTRUCTED, ALL 8 ENDINGS REACHABLE! ===
+        // === NODE ZERO — FIXED! VISIBLE, UNOBSTRUCTED, ALL 9 ENDINGS REACHABLE! ===
         nodeZero: [
             {
                 id: 'node_zero', name: 'NODE ZERO', x: 5, y: 3, spriteSheet: 'sprite_glitch', portrait: 'nodeZero',
@@ -1351,7 +1352,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                         opts.push({
                             text: '[Cult] Initialize the Ascension Protocol.',
                             effect: () => {
-                                state.triggerEnding('THE SILICON GOD', 'You surrender flesh to optical light. Your consciousness ripples across a million pre-war servers. The physical wasteland falls silent, while the network blooms eternal.');
+                                state.triggerEnding('cult');
                                 return 'ASCENSION SEQUENCE INITIALIZED...';
                             },
                         });
@@ -1360,7 +1361,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                         opts.push({
                             text: '[Resistance] Trigger the Continental EMP Cascade.',
                             effect: () => {
-                                state.triggerEnding('THE DARK AGE', 'A roaring electromagnetic tide sweeps outward from Node Zero. Every neon sign and orbital sentry goes dark. Humanity inherits a cold, quiet sky — free at last to rebuild by hand.');
+                                state.triggerEnding('resistance');
                                 return 'EMP CASCADE ARMED...';
                             },
                         });
@@ -1369,7 +1370,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                         {
                             text: '[Nomad] Sever the Geothermal Grid and Walk Away.',
                             effect: () => {
-                                state.triggerEnding('DUST TO DUST', 'You pull the manual thermal breakers. Neither gods nor corporations will own the Spire. You tighten your teal scarf and step back into the twilight wastes — just another drifter.');
+                                state.triggerEnding('nomad');
                                 return 'GEOTHERMAL CORE SEVERED...';
                             },
                         },
@@ -1379,7 +1380,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                             text: '[Corp — 150 Scrap] Auction Node Zero’s Root Keys to High Orbit.',
                             effect: () => {
                                 state.spendScrap(150);
-                                state.triggerEnding('HOSTILE TAKEOVER', 'Orbital shuttles descend in neat golden columns as credit ledgers explode in your favor. The continent becomes a shining corporate foundry — and you watch it from above the clouds.');
+                                state.triggerEnding('corp');
                                 return 'ORBITAL HANDSHAKE CONFIRMED...';
                             },
                         });
@@ -1388,7 +1389,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                         opts.push({
                             text: '[Solo — Stats 10+] Bind the Spire Exclusively to Your Bio-Signature.',
                             effect: () => {
-                                state.triggerEnding('THE SOVEREIGN OF DUST', 'You rewrite Node Zero’s kernel around a single heartbeat: yours. Storms part at your stride, drones kneel along the highway, and the wasteland answers to one sovereign wanderer.');
+                                state.triggerEnding('solo');
                                 return 'BIO-SIGNATURE SOVEREIGNTY LOCKED...';
                             },
                         });
@@ -1397,8 +1398,16 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                         opts.push({
                             text: '[True Ending — 12 Shards] Unite the Twelve Memories — Initiate SYMBIOSIS.',
                             effect: () => {
-                                state.triggerEnding('SYMBIOSIS', 'All twelve Singularity Shards lift into a luminous ring. Violet fracture-lines burst into vibrant emerald light across the continent. Optical roots nourish living forests — machine memory and wild biosphere awaken as one.');
+                                state.triggerEnding('symbiosis');
                                 return 'HARMONIC SYMBIOSIS ACHIEVED...';
+                            },
+                        });
+                    }
+                    if (!missingSignal(state)) {
+                        opts.push({
+                            text: '[The Night Shift] Open Mara’s channel to every receiver.',
+                            effect: () => {
+                                state.triggerEnding('channel');
                             },
                         });
                     }
@@ -1406,7 +1415,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                         opts.push({
                             text: '[Paradox — Neon Rain] Execute break_loop.exe',
                             effect: () => {
-                                state.triggerEnding('THE GLITCH', 'You inject paradox_code.exe straight into the horizon. The twilight sky unzips into crisp pixel grids, shader coordinates, and humming synth chords. You smile at the edge of the canvas — finally awake.');
+                                state.triggerEnding('paradox');
                                 return 'PARADOX OVERFLOW — BREAKING LOOP...';
                             },
                         });
@@ -1414,7 +1423,7 @@ export function buildNPCsByMap(maps, state, audio, helpers) {
                     opts.push({
                         text: '[Chaos] Force-Delete the Planetary Core.',
                         effect: () => {
-                            state.triggerEnding('EXTINCTION EVENT', 'ACCESS DENIED. Automated orbital containment classifies your override as terminal corruption. White beams lance down through the aurora, wiping the continent clean for the next cycle.');
+                            state.triggerEnding('chaos');
                             return 'CONTAINMENT PURGE TRIGGERED...';
                         },
                     });

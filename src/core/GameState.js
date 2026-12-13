@@ -6,6 +6,11 @@ import {
     FOOD_ITEMS, SETTINGS_SCHEMA, DEFAULT_BINDINGS, SHARD_GOAL,
 } from '../config/constants.js';
 
+import { ENDINGS } from '../lore/Endings.js';
+import { SIGNALS } from '../gameplay/Scanner.js';
+
+const ENDINGS_KEY = 'eventHorizonEndings';
+
 function sanitizeSettings(raw) {
     const out = {};
     for (const [k, def] of Object.entries(SETTINGS_SCHEMA)) {
@@ -34,6 +39,13 @@ export class GameState {
     constructor() {
         this.storageBlocked = false;
         this.settings = this.loadSettings();
+        this.endings = new Set();
+        try {
+            const saved = JSON.parse(localStorage.getItem(ENDINGS_KEY) || '[]');
+            if (Array.isArray(saved)) for (const id of saved) {
+                if (Object.hasOwn(ENDINGS, id)) this.endings.add(id);
+            }
+        } catch { /* Leave an unreadable archive empty. */ }
         this.listeners = new Set();
         this.resetFresh(false);
     }
@@ -135,6 +147,7 @@ export class GameState {
         };
         this.lootedNodes = {}; // { "mapId:x,y": true }
         this.collectibles = {
+            signals: [],
             shards: [], // ['shard_ironworks', ...]
             echoes: [], // [0, 1, ...] indices into ECHO_ARCHIVE
         };
@@ -165,6 +178,16 @@ export class GameState {
                 }
             } catch (_) {}
         }
+    }
+
+    saveSummary() {
+        try {
+            const d = JSON.parse(localStorage.getItem(SAVE_KEY));
+            if (d?.player?.hp > 0 && !d.worldFlags?.game_over) {
+                return 'LV ' + (Number(d.leveling?.level) || 1) + ' · DAY ' + (Number(d.day) || 1);
+            }
+        } catch { /* storage may be unavailable */ }
+        return 'UNREADABLE';
     }
 
     hasSave() {
@@ -218,12 +241,24 @@ export class GameState {
         }
     }
 
-    load() {
+    load(maps) {
         try {
             const raw = localStorage.getItem(SAVE_KEY);
             if (!raw) return false;
             const d = JSON.parse(raw);
             if (!d || typeof d !== 'object' || d.worldFlags?.game_over || !(d.player?.hp > 0)) return false;
+            // Validate before touching the live run. A missing map or invalid
+            // position must never replace a good session or its checkpoint.
+            const id = d.currentMap || 'hab';
+            if (!Number.isFinite(d.player.x) || !Number.isFinite(d.player.y)) return false;
+            if (maps && (!Object.hasOwn(maps, id) || d.player.x < 0 || d.player.y < 0 ||
+                d.player.x >= maps[id].width || d.player.y >= maps[id].height)) return false;
+            const pin = d.worldFlags?.waypoint;
+            if (pin && (!Number.isFinite(pin.x) || !Number.isFinite(pin.y) || typeof pin.label !== 'string' ||
+                pin.x < 0 || pin.y < 0 || pin.x >= maps?.world.width || pin.y >= maps?.world.height)) {
+                d.worldFlags.waypoint = null;
+            }
+            if (d.leveling?.nextXp !== undefined && !(d.leveling.nextXp > 0)) return false;
             this.resetFresh(false);
             Object.assign(this, {
                 currentMap: d.currentMap || 'hab',
@@ -246,6 +281,7 @@ export class GameState {
                 worldFlags: { ...this.worldFlags, ...(d.worldFlags || {}), game_won: false, game_over: false },
                 lootedNodes: d.lootedNodes || {},
                 collectibles: {
+                    signals: Array.isArray(d.collectibles?.signals) ? SIGNALS.map(t => t.id).filter(id => d.collectibles.signals.includes(id)) : [],
                     shards: Array.isArray(d.collectibles?.shards) ? d.collectibles.shards : [],
                     echoes: Array.isArray(d.collectibles?.echoes) ? d.collectibles.echoes : [],
                 },
@@ -267,16 +303,23 @@ export class GameState {
         try {
             localStorage.removeItem(SAVE_KEY);
             localStorage.removeItem(NGPLUS_KEY);
-        } catch (_) {}
+            localStorage.removeItem(ENDINGS_KEY);
+        } catch {
+            this.storageBlocked = true;
+            return false;
+        }
+        this.endings.clear();
         this.resetFresh(false);
+        return true;
     }
 
     prepNGPlus() {
         try {
-            const next = (this.ngPlusCount || 0) + 1;
+            // Replaying an earlier decision must not roll back cycle progress.
+            const next = Math.max(Number(localStorage.getItem(NGPLUS_KEY)) || 0, this.ngPlusCount + 1);
             localStorage.setItem(NGPLUS_KEY, String(next));
-            localStorage.removeItem(SAVE_KEY);
-        } catch (_) {}
+            localStorage.setItem(ENDINGS_KEY, JSON.stringify([...this.endings]));
+        } catch { this.storageBlocked = true; }
     }
 
     // --- Flag & Loot Node Helpers ---
@@ -589,7 +632,9 @@ export class GameState {
         return true;
     }
 
-    triggerEnding(title, text) {
+    triggerEnding(id) {
+        const { title, text } = ENDINGS[id];
+        this.endings.add(id);
         this.setFlag('epilogue_title', title);
         this.setFlag('epilogue_text', text);
         this.setFlag('game_won', true);

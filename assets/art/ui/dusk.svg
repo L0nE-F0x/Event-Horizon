@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="48" viewBox="0 0 384 48" preserveAspectRatio="none" shape-rendering="crispEdges">
+ <defs>
+  <linearGradient id="sky" x2="0" y2="1">
+   <stop stop-color="#1c2b59"/><stop offset=".33" stop-color="#59578e"/><stop offset=".59" stop-color="#cf7891"/><stop offset=".81" stop-color="#ffb277"/><stop offset="1" stop-color="#ffd087"/>
+  </linearGradient>
+  <radialGradient id="halo">
+   <stop stop-color="#ffca88"/><stop offset="1" stop-color="#ff9257" stop-opacity="0"/>
+  </radialGradient>
+  <g id="blocks">
+   <path fill="#202948" d="M0 15v-4h4V5h3v-2h1v2h3v4h2v-2h6V3h2V0h1v3h2v4h3v4h5V6h2V4h4v7h6v-3h2v2h4v5z"/>
+   <path fill="#54507a" d="M4 5h2v6H4zM19 3h2v8h-2zM32 6h1v5h-1zM13 7h6v1h-6z"/>
+   <path fill="#ffba6e" d="M10 7h1v1h-1zM5 8h1v1H5zM22 5h2v1h-2zM34 6h2v1h-2zM36 9h1v1h-1zM46 8h2v1h-2z"/>
+  </g>
+  <g id="pylon">
+   <path fill="#111a31" d="M0 31v-5h1v-6h1v-7h1V9H0V7h3V5H1V4h2V0h1v4h2v1H4v2h3v2H4v4h1v7h1v6h1v5H5v-5H4v-6H3v6H2v5z"/>
+   <path fill="#70ebec" d="M3 0h1v1H3z"/>
+  </g>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h384v48H0z"/>
+ <ellipse cx="197" cy="28" rx="65" ry="39" fill="url(#halo)"/>
+ <path fill="#fef5c9" d="M190 31V19h2v-2h2v-1h6v1h2v2h2v12z"/>
+ <path fill="#ffb277" d="M190 25h14v1h-14zm0 3h14v1h-14z"/>
+ <path fill="#edf9ff" d="M125 12h1v1h-1zm25-8h1v1h-1zm13 9h1v1h-1zm15-5h1v1h-1zm23-4h1v1h-1zm34 8h1v1h-1zm14-8h1v1h-1zm21 3h1v1h-1zm-10 8h1v1h-1zm20-4h1v1h-1z"/>
+ <path fill="#a278a2" d="M109 15h31v-2h11v2h6v1h9v1h-57zm140 3h17v-2h8v-2h15v2h23v3h-63z"/>
+ <path fill="#ffb693" d="M118 20h31v1h-31zm41 1h19v1h-19zm-6 2h17v1h-17zm29-1h13v1h-13zm38-1h10v1h-10zm8-2h25v1h-25z"/>
+ <path fill="#414573" d="M0 5h108v2h6v2h12v1h10v2h-10v1h-15v2h-8v3h-12v3H0zm270 5h12V8h8V6h12V4h82v18h-75v-4h-22v-3h-13v-1h-12v-1h8z"/>
+ <path fill="#77567b" d="M0 30h135v-5h5v-2h4v-1h6v2h3v2h4v2h6v2h4v1h7v-2h5v-2h4v-1h3v2h4v2h7v1h11v-3h6v-3h3v-2h5v-2h3v2h4v3h6v2h8v-1h5v-2h4v-1h7v-3h4v2h6v2h9v2h106v21H0z"/>
+ <path fill="#424169" d="M0 24h123v-2h5v2h5v1h5v2h4v2h5v2h8v2h10v2h9v-1h4v-2h2v-2h2v2h3v2h7v1h7v-2h4v-2h2v1h3v-2h5v-2h8v2h5v1h8v-1h3v-2h3v-1h4v2h3v2h8v-3h4v-2h6v-1h4v-2h7v-2h17v2h93v23H0z"/>
+ <use href="#blocks" x="105" y="27"/><use href="#blocks" x="154" y="33"/><use href="#blocks" x="204" y="31"/><use href="#blocks" x="253" y="26"/>
+ <!-- The spire and orbital rings -->
+ <path fill="#192440" d="M211 39v-8h2v-5h1v-9h1v-2h1V9h1V4h1v9h1v3h2v11h2v4h1v8z"/>
+ <path fill="#685280" d="M214 18h1v6h-1zm2-6h1v19h-1zm-3 17h1v7h-1z"/>
+ <path fill="#98fffb" d="M217 4h1v2h-1zm1 13h1v5h-1zm-3 11h1v2h-1z"/>
+ <path fill="none" stroke="#6dede4" opacity=".65" d="M206 16q-3-3 10-5t13 0q1 3-14 4t-7-2"/>
+ <path fill="#101930" d="M0 25h94v-5h23v3h6v5h7v2h5v4h4v1h6v3h14v-2h7v2h4v1h7v2h6v2h18v-1h8v-2h8v-2h10v-1h9v-2h7v-4h11v-2h13v-5h15v-1h102v25H0z"/>
+ <use href="#pylon" x="132" y="12"/><use href="#pylon" x="255" y="6"/>
+ <path fill="none" stroke="#101930" d="M103 5q18 20 32 11 9 10 26 16M112 13q9 11 23 7 10 12 34 14M235 23q14 1 23-12 11 10 30-8M229 29q22-1 29-14 12 11 33-6"/>
+ <path fill="#3ddfd2" d="M149 38h3v1h-3zm33 4h1v1h-1zm40-3h2v1h-2zm10-3h3v1h-3zm16-3h1v1h-1zm-113-21h1v1h-1z"/>
+</svg>

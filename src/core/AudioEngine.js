@@ -271,9 +271,15 @@ export class AudioEngine {
         }
     }
 
+    previewTrack(track) {
+        if (!this.ctx || this.currentZone !== 'title:clear') return;
+        this.preview = track;
+        if (this.manifestState === 'ready') this._startMusic('title');
+    }
+
     _startMusic(zone) {
         this._musicZone = zone;
-        const track = MUSIC_FOR_ZONE[zone] || 'wilds';
+        const track = zone === 'title' && this.preview ? this.preview : MUSIC_FOR_ZONE[zone] || 'wilds';
         if (!this.mediaMusicOk || !this.manifest?.music?.[track]) {
             this._stopMediaMusic(0.6);
             this._startMusicSequencer(zone);
@@ -288,9 +294,10 @@ export class AudioEngine {
         this._ensureMusicLayers();
         if (this.musicTrack === track && this.musicVoices.length) return;
         this.musicTrack = track;
-        for (const v of this.musicVoices) this._fadeOutVoice(v, MUSIC_ZONE_XFADE);
+        const fade = zone === 'title' ? 0.38 : MUSIC_ZONE_XFADE;
+        for (const v of this.musicVoices) this._fadeOutVoice(v, fade);
         this.musicVoices = [];
-        const v = this._spawnMusicVoice(track, MUSIC_ZONE_XFADE, 'zone');
+        const v = this._spawnMusicVoice(track, fade, 'zone');
         if (v) this.musicVoices.push(v);
     }
 
@@ -322,7 +329,7 @@ export class AudioEngine {
         node.connect(g);
         g.connect(layer === 'combat' ? this.combatMusicGain : this.zoneMusicGain);
         const voice = { track, layer, el, node, g, handedOff: false, dead: false };
-        el.addEventListener('error', () => this._musicFailed(), { once: true });
+        el.addEventListener('error', () => { if (!voice.dead) this._musicFailed(); }, { once: true });
         el.addEventListener('timeupdate', () => {
             if (voice.handedOff || voice.dead) return;
             const d = el.duration;
@@ -540,6 +547,7 @@ export class AudioEngine {
         const key = `${zone}:${weather}`;
         if (this.currentZone === key && this._zoneActive) return;
         this.currentZone = key;
+        this.preview = null;
         this._zoneActive = false;
         if (!this.ctx) return;
         this._zoneActive = true;
@@ -731,6 +739,16 @@ export class AudioEngine {
         if (this._playSampleSfx(type)) return;
         const now = this.ctx.currentTime;
         switch (type) {
+            case 'signal':
+            case 'scan': {
+                this._note(330, now, .46, 'sine', .09);
+                this._note(659.25, now + .075, .65, 'sine', .07);
+                if (type === 'signal') {
+                    this._note(987.77, now + .28, 1, 'sine', .066);
+                    this._note(1318.5, now + .49, 1.2, 'sine', .05);
+                }
+                break;
+            }
             case 'shoot': {
                 // Punchy plasma sidearm leading the mix
                 this._note(150, now, 0.11, 'sine', 0.22, 'sfx', 400, 0.002);

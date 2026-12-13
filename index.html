@@ -4,10 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#070a12">
-    <meta name="description" content="Event Horizon — A top-down cyberpunk wasteland pixel-art RPG. 5 factions, 42 sectors, real-time combat, companions, and 8 endings.">
+    <meta name="description" content="Event Horizon — A top-down cyberpunk wasteland pixel-art RPG. 5 factions, 42 sectors, real-time combat, companions, and 9 endings.">
 
     <meta property="og:title" content="Event Horizon — A Singularity Pixel-Art RPG">
-    <meta property="og:description" content="Top-down cyberpunk wasteland pixel-art RPG featuring 5 factions, 42 sectors, real-time tactical combat, companions, and 8 endings.">
+    <meta property="og:description" content="Top-down cyberpunk wasteland pixel-art RPG featuring 5 factions, 42 sectors, real-time tactical combat, companions, and 9 endings.">
     <meta property="og:image" content="./assets/icons/og-image.png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
@@ -21,7 +21,10 @@
     <link rel="icon" type="image/png" sizes="16x16" href="./assets/icons/favicon-16x16.png">
     <link rel="shortcut icon" href="./assets/icons/favicon.ico">
     <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/apple-touch-icon.png">
+    <link rel="preload" as="image" href="./assets/art/ui/chassis.svg">
+    <link rel="preload" as="image" href="./assets/art/ui/dusk.svg">
     <link rel="stylesheet" href="./styles/main.css">
+    <link rel="stylesheet" href="./styles/field.css">
 </head>
 <body>
     <!-- LIVE PIXEL-ART WORLD CANVAS -->
@@ -36,26 +39,119 @@
         </div>
     </div>
 
-    <!-- TITLE SCREEN (NANO BANANA 3 KEY ART VISTA) -->
-    <section id="title-screen" aria-label="Main Menu">
-        <img class="title-backdrop" src="./assets/art/title_scene.webp" alt="Event Horizon wasteland skyline and Singularity Spire">
-        <canvas id="title-fx-canvas"></canvas>
+    <!-- The sky and its pixel effects share the same art coordinates. -->
+    <section id="title-screen" aria-label="Main menu">
+        <div class="vista">
+            <img class="title-backdrop" src="./assets/art/title_scene.webp" alt="" fetchpriority="high">
+            <canvas id="title-fx-canvas" width="1344" height="756" aria-hidden="true"></canvas>
+        </div>
         <div class="title-scrim"></div>
         <div class="title-content">
-            <div class="title-sigil">SECTOR-04 • SINGULARITY RPG</div>
-            <h1 class="game-title">EVENT<br>HORIZON</h1>
-            <div class="title-tagline">THE SINGULARITY AWAITS</div>
-            <div class="title-rule"></div>
-            <div class="title-menu-stack">
-                <button id="btn-continue" class="menu-btn hidden">▸ CONTINUE JOURNEY</button>
-                <button id="btn-new-game" class="menu-btn">▸ ENTER WASTELAND</button>
-                <button id="btn-title-settings" class="menu-btn menu-btn-secondary">SETTINGS & ACCESSIBILITY</button>
-                <button id="btn-title-controls" class="menu-btn menu-btn-secondary">FIELD MANUAL & CONTROLS</button>
-                <button id="btn-delete-save" class="menu-btn menu-btn-danger hidden">PURGE SAVE DATA</button>
+            <h1 class="game-title">
+                <svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Event Horizon" viewBox="0 0 87 35" shape-rendering="crispEdges">
+                  <title>Event Horizon</title>
+                  <defs>
+                    <linearGradient id="logo-ice" x2="0" y2="1">
+                      <stop stop-color="#ffffff"/><stop offset=".53" stop-color="#f0fffe"/>
+                      <stop offset=".54" stop-color="#dcf0f7"/><stop offset="1" stop-color="#b4d6e6"/>
+                    </linearGradient>
+                    <linearGradient id="logo-sea" x2="0" y2="1">
+                      <stop stop-color="#acfff2"/><stop offset=".23" stop-color="#67ffe8"/>
+                      <stop offset=".54" stop-color="#40efd6"/><stop offset=".55" stop-color="#30dbc8"/>
+                      <stop offset="1" stop-color="#00abab"/>
+                    </linearGradient>
+                    <path id="logo-E" d="M0 0h11v3H4v3h6v3H4v3h7v3H0z"/>
+                    <path id="logo-N" d="M0 0h4v2h1v2h1v2h1v2h1V0h4v15H8v-2H7v-2H6V9H5V7H4v8H0z"/>
+                    <path id="logo-O" fill-rule="evenodd" d="M2 0h8v1h1v1h1v11h-1v1h-1v1H2v-1H1v-1H0V2h1V1h1z M4 3v9h4V3z"/>
+                    <g id="logo-event" transform="translate(10 0)">
+                      <use href="#logo-E"/>
+                      <path transform="translate(13)" d="M0 0h4v4h1v4h2V4h1V0h4v5h-1v3h-1v3H9v2H8v2H4v-2H3v-2H2V8H1V5H0z"/>
+                      <use href="#logo-E" x="27"/>
+                      <use href="#logo-N" x="40"/>
+                      <path d="M54 0h12v3h-4v12h-4V3h-4z"/>
+                    </g>
+                    <g id="logo-horizon" transform="translate(0 18)">
+                      <path d="M0 0h4v6h4V0h4v15H8V9H4v6H0z"/>
+                      <use href="#logo-O" x="14"/>
+                      <path transform="translate(28)" fill-rule="evenodd" d="M0 0h10v1h1v1h1v6h-1v1h-1v2h1v2h1v2H8v-2H7v-2H6v-1H4v5H0z M4 3v4h4V3z"/>
+                      <path d="M42 0h4v15h-4z"/>
+                      <path transform="translate(48)" d="M0 0h11v4h-1v1H9v2H8v1H7v1H6v2H5v1h6v3H0v-4h1v-1h1V8h1V7h1V6h1V4h1V3H0z"/>
+                      <use href="#logo-O" x="61"/>
+                      <use href="#logo-N" x="75"/>
+                    </g>
+                    <g id="logo-title"><use href="#logo-event"/><use href="#logo-horizon"/></g>
+                  </defs>
+                  <use href="#logo-title" y="2" fill="#031427"/>
+                  <use href="#logo-event" y=".85" fill="#597891"/>
+                  <use href="#logo-horizon" y=".85" fill="#005878"/>
+                  <use href="#logo-event" fill="url(#logo-ice)"/>
+                  <use href="#logo-horizon" fill="url(#logo-sea)"/>
+                  <path fill="#e0fff8" d="M0 18h4v.4H0zm8 0h4v.4H8zm8 0h8v.4h-8zm12 0h10v.4H28zm14 0h4v.4h-4zm6 0h11v.4H48zm15 0h8v.4h-8zm12 0h4v.4h-4zm8 0h4v.4h-4z"/>
+                </svg>
+            </h1>
+            <div class="title-rule" aria-hidden="true">
+                <svg viewBox="0 0 60 20"><path d="M30 0l2 7 8 3-8 2-2 8-2-8-8-2 8-3zM12 7l3 3-3 3-3-3zm36 0 3 3-3 3-3-3zM0 9h2v2H0zm58 0h2v2h-2z"/></svg>
             </div>
-            <div class="title-meta">5 FACTIONS • 42 SECTORS • 8 ENDINGS • OFFLINE READY</div>
+            <div class="title-menu-stack">
+                <button id="btn-continue" class="start-btn hidden"><svg viewBox="0 0 16 16"><path d="M1 2h2v1h2v2h2v2h1v2H7v2H5v2H3v1H1zM8 2h2v1h2v2h2v2h1v2h-1v2h-2v2h-2v1H8z"/></svg>Continue<small id="save-info"></small></button>
+                <button id="btn-new-game" class="start-btn selected"><svg viewBox="0 0 16 16"><path d="M3 1h2v1h2v2h2v1h2v1h2v1h1v2h-1v1h-2v1H9v1H7v2H5v1H3z"/></svg><span id="new-label">New Game</span></button>
+                <button id="btn-title-controls" class="start-btn"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M0 2h6v1h4V2h6v12h-6v1H6v-1H0zM2 4v8h4v1h1V5H6V4zm12 0h-4v1H9v8h1v-1h4z"/></svg>Field Manual</button>
+                <button id="btn-title-settings" class="start-btn"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M6 0h4v2h2V1h2v1h1v2h-1v2h2v4h-2v2h1v2h-1v1h-2v-1h-2v2H6v-2H4v1H2v-1H1v-2h1v-2H0V6h2V4H1V2h1V1h2v1h2zM6 5H5v6h1v1h4v-1h1V5h-1V4H6z"/></svg>Settings</button>
+                <button id="btn-soundtrack" class="start-btn"><svg viewBox="0 0 16 16"><path d="M4 3h3V2h4V1h4v11h-1v1h-3v-1h-1V9h1V8h2V5h-2v1H7v1H6v7H5v1H2v-1H1v-3h1v-1h2z"/></svg>Soundtrack</button>
+            </div>
         </div>
+        <div class="title-tools">
+            <button id="title-mute" class="icon-btn" title="Mute audio" aria-label="Mute audio">
+                <svg viewBox="0 0 20 20"><path d="M1 7h4V6h1V5h1V4h2v12H7v-1H6v-1H5v-1H1z"/>
+                    <path class="sound-on" d="M11 7h2v1h1v4h-1v1h-2v-2h1V9h-1zm3-4h2v2h2v2h1v6h-1v2h-2v2h-2v-2h1v-2h2V7h-2V5h-1z"/>
+                    <path class="sound-off" d="M12 6h2v2h2V6h2v2h-1v1h-1v2h1v1h1v2h-2v-2h-2v2h-2v-2h1v-1h1V9h-1V8h-1z"/>
+                </svg>
+            </button>
+            <button id="title-fullscreen" class="icon-btn" title="Enter fullscreen" aria-label="Enter fullscreen">
+                <svg viewBox="0 0 20 20"><path d="M2 2h6v2H4v4H2zm10 0h6v6h-2V4h-4zm4 10h2v6h-6v-2h4zM2 12h2v4h4v2H2z"/></svg>
+            </button>
+        </div>
+        <footer class="title-footer">
+            <span class="title-keys"><kbd>↑</kbd><kbd>↓</kbd> Navigate <kbd>Enter</kbd> Select</span>
+            <button id="btn-endings" class="mini-btn hidden"></button>
+            <span class="title-version"></span>
+        </footer>
     </section>
+
+    <div id="archive-modal" class="modal-backdrop hidden" role="dialog" aria-label="Ending archive">
+        <div class="modal-panel">
+            <div class="modal-head">
+                <h2 data-icon="archive">Endings</h2>
+                <button id="archive-close" class="menu-btn small-btn">CLOSE</button>
+            </div>
+            <div id="archive-list" class="modal-content"></div>
+        </div>
+    </div>
+
+    <div id="soundtrack-modal" class="modal-backdrop hidden" role="dialog" aria-label="Soundtrack">
+        <div class="modal-panel narrow">
+            <div class="modal-head">
+                <h2 data-icon="music">Soundtrack</h2>
+                <button class="menu-btn small-btn" id="soundtrack-close">CLOSE</button>
+            </div>
+            <div class="modal-content">
+                <div id="track-list"></div>
+                <div class="track-footer"><span id="track-status" role="status"></span><button class="mini-btn" id="track-mute"></button></div>
+                <p class="credits-line">Music generated with ElevenLabs.</p>
+            </div>
+        </div>
+    </div>
+
+    <div id="new-modal" class="modal-backdrop hidden" role="alertdialog" aria-label="Start a new game?">
+        <div class="modal-panel narrow">
+            <div class="modal-head"><h2 data-icon="save">New game?</h2></div>
+            <div class="modal-content pause-stack">
+                <p>Your next save will replace the current journey. This includes automatic saves when you change areas.</p>
+                <button class="menu-btn" id="new-cancel">KEEP CURRENT SAVE</button>
+                <button class="menu-btn menu-btn-danger" id="new-accept">START NEW GAME</button>
+            </div>
+        </div>
+    </div>
 
     <!-- IN-GAME HUD -->
     <div id="hud-layer" class="hidden">
@@ -93,7 +189,11 @@
 
         <div id="hud-top-center">
             <div id="hud-location">HABITATION POD 04 • DAY 1 • 08:00</div>
-            <div id="hud-objective">The Alignment: Check your terminal and step outside.</div>
+            <div id="hud-signal" class="hidden"></div>
+        </div>
+        <div id="hud-task">
+            <div><span id="hud-quest"></span><span id="hud-bearing"></span></div>
+            <div id="hud-objective"></div>
         </div>
 
         <div id="fps-badge" class="hidden">60 FPS</div>
@@ -109,10 +209,11 @@
                 <span><strong>[SHIFT]</strong> DASH</span>
                 <span><strong>[Q]</strong> <span id="hud-gadget-label">RATION</span></span>
             </div>
-            <button id="hud-btn-pda" class="hud-pill-btn"><span class="k">[I]</span>PDA</button>
-            <button id="hud-btn-log" class="hud-pill-btn"><span class="k">[J]</span>QUESTS</button>
-            <button id="hud-btn-map" class="hud-pill-btn"><span class="k">[M]</span>MAP</button>
-            <button id="hud-btn-pause" class="hud-pill-btn"><span class="k">[P]</span>MENU</button>
+            <button id="hud-btn-scan" data-icon="scan" class="hud-pill-btn" aria-label="Pulse scan"><span class="k" id="scan-key">[R]</span><span id="scan-label">SCAN</span></button>
+            <button id="hud-btn-pda" data-icon="pda" class="hud-pill-btn"><span class="k">[I]</span>PDA</button>
+            <button id="hud-btn-log" data-icon="journal" class="hud-pill-btn"><span class="k">[J]</span>QUESTS</button>
+            <button id="hud-btn-map" data-icon="map" class="hud-pill-btn"><span class="k">[M]</span>MAP</button>
+            <button id="hud-btn-pause" data-icon="pause" class="hud-pill-btn"><span class="k">[P]</span>MENU</button>
         </div>
     </div>
 
@@ -137,14 +238,15 @@
     <div id="pda-modal" class="modal-backdrop hidden" role="dialog" aria-label="Personal Data Assistant">
         <div class="modal-panel">
             <div class="modal-head">
-                <h2>FIELD PDA // SYSTEM</h2>
+                <h2 data-icon="pda">Field PDA</h2>
                 <span id="pda-meta" class="modal-sub">DAY 1 • 08:00</span>
                 <button id="pda-close" class="menu-btn small-btn">CLOSE [I]</button>
             </div>
             <div class="pda-tabs">
-                <button class="pda-tab-btn active" data-tab="items">PACK & CYBERWARE</button>
-                <button class="pda-tab-btn" data-tab="stats">STATS & FACTIONS</button>
-                <button class="pda-tab-btn" data-tab="archive">ECHO ARCHIVE & SHARDS</button>
+                <button class="pda-tab-btn active" data-tab="items" data-icon="pack">Pack</button>
+                <button class="pda-tab-btn" data-tab="stats" data-icon="stats">Stats</button>
+                <button class="pda-tab-btn" data-tab="archive" data-icon="archive">Archive</button>
+                <button class="pda-tab-btn" data-tab="signals" data-icon="signals">Signals</button>
             </div>
             <div id="pda-body" class="modal-content"></div>
         </div>
@@ -152,10 +254,10 @@
 
     <!-- QUEST JOURNAL MODAL -->
     <div id="journal-modal" class="modal-backdrop hidden" role="dialog" aria-label="Quest Journal">
-        <div class="modal-panel narrow" style="width:min(600px,92vw)">
+        <div class="modal-panel">
             <div class="modal-head">
-                <h2>QUEST LOG</h2>
-                <span class="modal-sub">PIN ANY MISSION TO COMPASS</span>
+                <h2 data-icon="journal">Quest log</h2>
+                <span class="modal-sub" id="quest-count"></span>
                 <button id="journal-close" class="menu-btn small-btn">CLOSE [J]</button>
             </div>
             <div id="journal-list" class="modal-content"></div>
@@ -166,20 +268,26 @@
     <div id="worldmap-modal" class="modal-backdrop hidden" role="dialog" aria-label="Continental Map">
         <div class="modal-panel wide">
             <div class="modal-head">
-                <h2>CONTINENTAL SURVEY MAP</h2>
-                <span class="modal-sub">260×180 SECTOR GRID</span>
+                <h2 data-icon="map">World map</h2>
+                <span class="modal-sub" id="survey-progress"></span>
                 <button id="worldmap-close" class="menu-btn small-btn">CLOSE [M]</button>
             </div>
             <div class="worldmap-body">
-                <canvas id="worldmap-canvas"></canvas>
+                <div class="chart">
+                    <canvas id="worldmap-canvas" aria-label="Continental map. Tap a location to set a waypoint or use the destination list."></canvas>
+                </div>
+                <aside class="chart-sidebar">
+                    <div id="route-info"></div>
+                    <button id="clear-pin" class="mini-btn">RETURN TO QUEST</button>
+                    <h3 class="pda-sec-title">Known locations</h3>
+                    <div id="destinations"></div>
+                </aside>
             </div>
             <div class="worldmap-legend">
-                <span style="color:#2ef2d6;">● You</span>
-                <span style="color:#f5b942;">● Settlement / Vault</span>
-                <span style="color:#99f6e4;">◆ Wasteland POI</span>
-                <span style="color:#e879f9;">◆ Node Zero</span>
-                <span style="color:#38bdf8;">■ River Dock</span>
-                <span style="color:#f5b942;">○ Tracked Quest</span>
+                <span style="color:#55ffdf">● You</span>
+                <span style="color:#ffca6c">◆ Quest</span>
+                <span style="color:#65deff">◆ Waypoint</span>
+                <span style="color:#a4b5cf">Tap the map or choose a destination to plot a route.</span>
             </div>
         </div>
     </div>
@@ -188,35 +296,39 @@
     <div id="pause-modal" class="modal-backdrop hidden" role="dialog" aria-label="Pause Menu">
         <div class="modal-panel narrow">
             <div class="modal-head">
-                <h2>SYSTEM PAUSED</h2>
+                <h2 data-icon="pause">Paused</h2>
                 <span class="modal-sub">ESC / P</span>
             </div>
             <div class="modal-content pause-stack">
-                <button id="pause-resume" class="menu-btn">▸ RESUME</button>
-                <button id="pause-save" class="menu-btn menu-btn-secondary">SAVE PROGRESS</button>
-                <button id="pause-settings" class="menu-btn menu-btn-secondary">SETTINGS & AUDIO</button>
-                <button id="pause-controls" class="menu-btn menu-btn-secondary">FIELD MANUAL & CONTROLS</button>
-                <button id="pause-exit" class="menu-btn menu-btn-danger">SAVE & EXIT TO TITLE</button>
+                <div id="pause-location"></div>
+                <button id="pause-resume" data-icon="play" class="menu-btn">RESUME</button>
+                <button id="pause-save" data-icon="save" class="menu-btn menu-btn-secondary">SAVE PROGRESS</button>
+                <button id="pause-settings" data-icon="settings" class="menu-btn menu-btn-secondary">SETTINGS & AUDIO</button>
+                <button id="pause-controls" data-icon="book" class="menu-btn menu-btn-secondary">FIELD MANUAL</button>
+                <button id="pause-exit" data-icon="exit" class="menu-btn menu-btn-danger">SAVE & EXIT TO TITLE</button>
             </div>
         </div>
     </div>
 
     <!-- SETTINGS MODAL (Built from Single Typed Schema) -->
     <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-label="Settings">
-        <div class="modal-panel narrow" style="width:min(540px,92vw)">
+        <div class="modal-panel">
             <div class="modal-head">
-                <h2>SETTINGS & ACCESSIBILITY</h2>
+                <h2 data-icon="settings">Settings</h2>
                 <button id="settings-close" class="menu-btn small-btn">DONE</button>
             </div>
-            <div id="settings-form" class="modal-content"></div>
+            <div class="modal-content">
+                <div id="settings-form"></div>
+                <button id="btn-delete-save" class="menu-btn menu-btn-danger hidden">PURGE SAVE &amp; ENDINGS</button>
+            </div>
         </div>
     </div>
 
     <!-- FIELD MANUAL / CONTROLS MODAL -->
     <div id="controls-modal" class="modal-backdrop hidden" role="dialog" aria-label="Controls">
-        <div class="modal-panel narrow" style="width:min(620px,92vw)">
+        <div class="modal-panel">
             <div class="modal-head">
-                <h2>FIELD MANUAL</h2>
+                <h2 data-icon="book">Field manual</h2>
                 <button id="controls-close" class="menu-btn small-btn">CLOSE</button>
             </div>
             <div class="modal-content">
@@ -226,14 +338,16 @@
                     <div class="ctrl-row"><kbd>CLICK</kbd> / <kbd>F</kbd> — Plasma / Energy Blade</div>
                     <div class="ctrl-row"><kbd>SHIFT</kbd> / <kbd>RMB</kbd> — Cyber-Dash (i-frames)</div>
                     <div class="ctrl-row"><kbd>Q</kbd> — Quick EMP / Frag / Stim / Eat</div>
-                    <div class="ctrl-row"><kbd>I</kbd> — Field PDA (Pack, Stats, Archive)</div>
+                    <div class="ctrl-row"><kbd>R</kbd> / RT — Pulse scan</div>
+                    <div class="ctrl-row"><kbd>I</kbd> — Field PDA &amp; Signals</div>
                     <div class="ctrl-row"><kbd>J</kbd> — Quest Journal & Compass Pin</div>
                     <div class="ctrl-row"><kbd>M</kbd> — Full Continental World Map</div>
                     <div class="ctrl-row"><kbd>H</kbd> — Toggle Zero-HUD Photo Mode</div>
                     <div class="ctrl-row"><kbd>P</kbd> / <kbd>ESC</kbd> — Pause Menu</div>
                 </div>
+                <p class="manual-scan"><strong>THE NIGHT SHIFT</strong> &nbsp; Pulse near a gold radio signal to recover a transmission. Scans also reveal supplies and your route for five seconds. Check Signals in the PDA to read each tape or track the next one.</p>
                 <p style="margin-top:14px;font-size:0.82rem;color:#9bb1c4;line-height:1.55;">
-                    <strong>SURVIVAL TIP:</strong> Most wasteland patrols can be fought in real-time OR talked down by pressing <strong>E</strong> up close for RPG skill checks. Recruit <strong>Rook</strong> at the campfire south of the Compound for plasma cover fire, gather <strong>Singularity Shards</strong> across the continent, and confront <strong>NODE ZERO</strong> in the far northeast Anomaly Zone to unlock one of 8 endings.
+                    <strong>SURVIVAL TIP:</strong> Most wasteland patrols can be fought in real-time OR talked down by pressing <strong>E</strong> up close for RPG skill checks. Recruit <strong>Rook</strong> at the campfire south of the Compound for plasma cover fire, gather <strong>Singularity Shards</strong> across the continent, and confront <strong>NODE ZERO</strong> in the far northeast Anomaly Zone to unlock one of 9 endings.
                 </p>
                 <p class="credits-line">
                     <strong>AUDIO:</strong> Sound effects, ambience and music generated with ElevenLabs. Headphones recommended.
@@ -249,7 +363,7 @@
     <div id="touch-controls">
         <div id="touch-joystick"><div id="touch-thumb"></div></div>
         <div class="touch-btns">
-            <button id="touch-btn-interact" class="touch-act">TALK</button>
+            <button id="touch-btn-interact" class="touch-act">ACT</button>
             <button id="touch-btn-attack" class="touch-act">FIRE</button>
             <button id="touch-btn-dash" class="touch-act">DASH</button>
             <button id="touch-btn-gadget" class="touch-act">ITEM</button>

@@ -180,6 +180,8 @@ export function getMapWaypointCoords(targetMapId) {
     for (const p of POIS) {
         if (p.id === targetMapId) return { x: p.x + 2, y: p.y + 3, label: p.name };
     }
+    const camp = CAMPS.find(c => c.id === targetMapId);
+    if (camp) return { x: camp.x, y: camp.y, label: camp.name };
     if (targetMapId === 'hermit') return { x: 24, y: 42, label: 'THE HERMIT' };
     if (targetMapId === 'drone_forest') return { x: 88, y: 112, label: 'CORRUPTED DRONE' };
     if (targetMapId === 'cn_forest_road') return { x: 118, y: 80, label: 'FOREST PATROL' };

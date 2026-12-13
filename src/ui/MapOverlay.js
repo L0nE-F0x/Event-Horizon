@@ -3,7 +3,7 @@
 // Pre-rendered base terrain canvas + real POI/Town/Vault/Dock/Quest markers!
 // ============================================================
 import { GROUND, PROP } from '../config/constants.js';
-import { SETTLEMENTS, POIS, getMapWaypointCoords } from '../world/WorldBlueprint.js';
+import { SETTLEMENTS, POIS, CAMPS } from '../world/WorldBlueprint.js';
 
 const GROUND_MINIMAP_COLOR = {
     [GROUND.FLOOR]:   '#334155',
@@ -21,7 +21,8 @@ const GROUND_MINIMAP_COLOR = {
 };
 
 export class MapOverlay {
-    constructor(maps, state) {
+    constructor(maps, state, audio) {
+        this.audio = audio;
         this.maps = maps;
         this.state = state;
         this.miniCanvas = document.getElementById('hud-minimap');
@@ -30,7 +31,16 @@ export class MapOverlay {
         this.worldCtx = this.worldCanvas?.getContext('2d');
 
         this.baseWorldCanvas = null;
-        this.scale = 3; // 260x180 -> 780x540 razor-sharp world map
+        this.scale = 4;
+        this.worldCanvas.addEventListener('click', e => {
+            const r = this.worldCanvas.getBoundingClientRect();
+            this._pinAt((e.clientX - r.left) / r.width * this.maps.world.width,
+                (e.clientY - r.top) / r.height * this.maps.world.height);
+        });
+        document.getElementById('clear-pin').onclick = () => {
+            this._setPin(null);
+            document.getElementById('worldmap-close').focus();
+        };
         this.miniTimer = 0;
         this._buildBaseWorldMap();
     }
@@ -95,7 +105,7 @@ export class MapOverlay {
 
         const ctx = this.miniCtx;
         const size = this.miniCanvas.width;
-        const viewTiles = 28;
+        const viewTiles = map.isInterior ? 16 : 28;
         const ts = size / viewTiles;
         const pl = this.state.player;
         const half = viewTiles * 0.5;
@@ -136,6 +146,8 @@ export class MapOverlay {
             }
         }
 
+        this._drawRoute(ctx, this.nav.path, pl, ts, (half - pl.x) * ts, (half - pl.y) * ts, 24);
+
         // Entity dots
         for (const npc of entities.activeNPCs) {
             if (npc.dead || npc.hidden) continue;
@@ -156,26 +168,19 @@ export class MapOverlay {
             ctx.fill();
         }
 
-        // Active Quest Waypoint Edge Indicator on Minimap!
-        const tracked = this.state.getTrackedQuest();
-        if (tracked?.targetMap && !map.isInterior && this.state.settings.showWaypoints) {
-            const wp = getMapWaypointCoords(tracked.targetMap);
-            if (wp) {
-                const dx = wp.x - pl.x;
-                const dy = wp.y - pl.y;
-                const dist = Math.hypot(dx, dy);
-                if (dist > 1) {
-                    const r = Math.min(size * 0.45, dist * ts);
-                    const wx = size * 0.5 + (dx / dist) * r;
-                    const wy = size * 0.5 + (dy / dist) * r;
-                    ctx.fillStyle = '#f5b942';
-                    ctx.beginPath();
-                    ctx.arc(wx, wy, 4, 0, Math.PI * 2);
-                    ctx.fill();
-                    ctx.strokeStyle = '#070a12';
-                    ctx.lineWidth = 1.2;
-                    ctx.stroke();
-                }
+        if (this.nav.local && this.state.settings.showWaypoints) {
+            const dx = this.nav.local.x - pl.x, dy = this.nav.local.y - pl.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > .8) {
+                const r = Math.min(size * .43, dist * ts);
+                ctx.save();
+                ctx.translate(size / 2 + dx / dist * r, size / 2 + dy / dist * r);
+                ctx.rotate(Math.PI / 4);
+                ctx.fillStyle = this.nav.color;
+                ctx.fillRect(-4, -4, 8, 8);
+                ctx.strokeStyle = '#091528';
+                ctx.strokeRect(-4, -4, 8, 8);
+                ctx.restore();
             }
         }
 
@@ -189,131 +194,174 @@ export class MapOverlay {
         ctx.stroke();
     }
 
-    renderWorldMap(entities) {
-        if (!this.worldCtx || !this.worldCanvas || !this.baseWorldCanvas) return;
-        const wmap = this.maps.world;
-        const s = this.scale;
-        const cw = wmap.width * s;
-        const ch = wmap.height * s;
-        if (this.worldCanvas.width !== cw || this.worldCanvas.height !== ch) {
-            this.worldCanvas.width = cw;
-            this.worldCanvas.height = ch;
-        }
-        const ctx = this.worldCtx;
-        ctx.drawImage(this.baseWorldCanvas, 0, 0);
-
-        // Fog of war (10x10 tile chunks)
-        const chunksX = Math.ceil(wmap.width / 10);
-        const chunksY = Math.ceil(wmap.height / 10);
-        ctx.fillStyle = 'rgba(7, 10, 18, 0.97)';
-        for (let cy = 0; cy < chunksY; cy++) {
-            for (let cx = 0; cx < chunksX; cx++) {
-                if (!this.state.exploredChunks[`${cx},${cy}`]) {
-                    ctx.fillRect(cx * 10 * s, cy * 10 * s, 10 * s, 10 * s);
-                }
-            }
-        }
-
-        // Biome watermark hints in unexplored corners so players have geographic intuition
+    _drawRoute(ctx, path, start, scale, offX, offY, limit = path.length) {
+        if (!path.length || !this.state.settings.showWaypoints) return;
         ctx.save();
-        ctx.font = '700 10px "Courier New", monospace';
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
-        ctx.textAlign = 'center';
-        ctx.fillText('WESTERN DUST', 26 * s, 74 * s);
-        ctx.fillText('ANOMALY BELT', 222 * s, 32 * s);
-        ctx.fillText('SOUTHERN SWAMP', 92 * s, 164 * s);
-        ctx.fillText('GREAT RIVER', 132 * s, 12 * s);
-
-        // River Barge Docks (visible when discovered OR River Map bought)
-        const showAllDocks = this.state.hasItem('River Map') || this.state.getFlag('barge_unlocked');
-        for (const d of wmap.docks || []) {
-            const seen = showAllDocks || this.state.exploredChunks[`${Math.floor(d.x / 10)},${Math.floor(d.y / 10)}`];
-            if (!seen) continue;
-            ctx.fillStyle = '#38bdf8';
-            ctx.fillRect(d.x * s - 3, d.y * s - 3, 6, 6);
-            ctx.fillStyle = '#bae6fd';
-            ctx.font = '700 9px "Courier New", monospace';
-            ctx.fillText('⚓', d.x * s, d.y * s - 5);
-        }
-
-        // POIs & Vaults (real diamond/star markers!)
-        const chartsBought = !!this.state.getFlag('observatory_charts_bought');
-        for (const p of POIS) {
-            const cx = Math.floor((p.x + 2) / 10);
-            const cy = Math.floor((p.y + 2) / 10);
-            const visible = this.state.exploredChunks[`${cx},${cy}`] || (p.isVault && chartsBought) || p.id === 'nodeZero';
-            if (!visible) continue;
-            const px = (p.x + 2) * s;
-            const py = (p.y + 1.5) * s;
-            ctx.fillStyle = p.isVault ? '#f5b942' : (p.id === 'nodeZero' ? '#c084fc' : '#2ef2d6');
-            ctx.beginPath();
-            ctx.moveTo(px, py - 5);
-            ctx.lineTo(px + 5, py);
-            ctx.lineTo(px, py + 5);
-            ctx.lineTo(px - 5, py);
-            ctx.closePath();
-            ctx.fill();
-            ctx.strokeStyle = '#070a12';
-            ctx.lineWidth = 1;
-            ctx.stroke();
-
-            ctx.font = '700 9px "Courier New", monospace';
-            ctx.fillStyle = '#05070e';
-            ctx.fillText(p.name, px + 1, py - 8 + 1);
-            ctx.fillStyle = p.isVault ? '#fde047' : (p.id === 'nodeZero' ? '#e879f9' : '#99f6e4');
-            ctx.fillText(p.name, px, py - 8);
-        }
-
-        // Major Settlements (gold markers + labels)
-        for (const st of Object.values(SETTLEMENTS)) {
-            const discovered = this.state.discoveredLocations.includes(st.name) || this.state.discoveredLocations.includes(st.id) || this.state.exploredChunks[`${Math.floor(st.cx / 10)},${Math.floor(st.cy / 10)}`];
-            if (!discovered) continue;
-            const sx = st.cx * s;
-            const sy = st.cy * s;
-            ctx.fillStyle = '#f5b942';
-            ctx.beginPath();
-            ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#070a12';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-
-            ctx.font = '700 10px "Courier New", monospace';
-            ctx.fillStyle = '#05070e';
-            ctx.fillText(st.name, sx + 1, sy - 8 + 1);
-            ctx.fillStyle = '#fef08a';
-            ctx.fillText(st.name, sx, sy - 8);
-        }
-
-        // Active Quest Waypoint Ring
-        const tracked = this.state.getTrackedQuest();
-        if (tracked?.targetMap) {
-            const wp = getMapWaypointCoords(tracked.targetMap);
-            if (wp) {
-                const wx = wp.x * s;
-                const wy = wp.y * s;
-                ctx.strokeStyle = '#f5b942';
-                ctx.lineWidth = 2;
-                ctx.beginPath();
-                ctx.arc(wx, wy, 10, 0, Math.PI * 2);
-                ctx.stroke();
-            }
-        }
-
-        // Player Beacon (shows building entrance if currently indoors)
-        let px = this.state.player.x;
-        let py = this.state.player.y;
-        if (this.state.currentMap !== 'world') {
-            const wp = getMapWaypointCoords(this.state.currentMap);
-            if (wp) { px = wp.x; py = wp.y; }
-        }
-        ctx.fillStyle = '#2ef2d6';
+        ctx.lineJoin = 'round';
         ctx.beginPath();
-        ctx.arc(px * s, py * s, 5.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#ffffff';
+        ctx.moveTo(start.x * scale + offX, start.y * scale + offY);
+        for (let i = 0; i < Math.min(path.length, limit); i++) {
+            const p = path[i];
+            ctx.lineTo(p.x * scale + offX, p.y * scale + offY);
+        }
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#050b19af';
+        ctx.stroke();
         ctx.lineWidth = 2;
+        ctx.strokeStyle = this.nav.color;
         ctx.stroke();
         ctx.restore();
+    }
+
+    _places() {
+        const seen = (x, y) => this.state.exploredChunks[Math.floor(x / 10) + ',' + Math.floor(y / 10)];
+        const known = [];
+        for (const s of Object.values(SETTLEMENTS)) {
+            const discovered = this.state.discoveredLocations;
+            if (seen(s.cx, s.cy) || discovered.includes(s.name) || discovered.includes(s.id)) {
+                known.push({ label: s.name, x: s.cx, y: s.cy, color: '#ffca6c' });
+            }
+        }
+        for (const p of POIS) {
+            if (seen(p.x+2, p.y+2) || (p.isVault && this.state.getFlag('observatory_charts_bought')) || p.id === 'nodeZero') {
+                known.push({ label: p.name, x: p.x + 2, y: p.y + 3, color: p.isVault ? '#ffca6c' : p.id === 'nodeZero' ? '#e597ff' : '#7ee8de' });
+            }
+        }
+        for (const p of CAMPS) {
+            if (seen(p.x, p.y)) known.push({ label: p.name, x: p.x, y: p.y, color: '#ffa778' });
+        }
+        for (const p of this.maps.world.docks) {
+            if (seen(p.x, p.y) || this.state.hasItem('River Map') || this.state.getFlag('barge_unlocked')) {
+                known.push({ label: p.name, x: p.x, y: p.y, color: '#72cfff' });
+            }
+        }
+        return known;
+    }
+
+    _pinAt(x, y) {
+        const place = this.places.find(p => Math.hypot(x - p.x, y - p.y) < 3.5);
+        // Snap to a reachable bank, apron or street when the tap lands on scenery.
+        const origin = this.nav.chartOrigin;
+        const grid = this.nav.world;
+        grid.route(origin, origin);
+        const { width, height } = grid.map;
+        let best = null, distance = Infinity;
+        for (let j = 0; j < height; j++) {
+            for (let i = 0; i < width; i++) {
+                const index = j * width + i;
+                if (grid.next[index] < 0 || !grid.open[index] || grid.gates.has(index)) continue;
+                const d = (i - Math.floor(place?.x ?? x)) ** 2 + (j - Math.floor(place?.y ?? y)) ** 2;
+                if (d >= distance) continue;
+                distance = d;
+                best = { x: i + .5, y: j + .5, label: place?.label || 'Waypoint ' + i + ', ' + j };
+            }
+        }
+        if (best) this._setPin(best);
+    }
+
+    _setPin(point) {
+        this.nav.setPin(point);
+        this.audio.play('ui_click');
+        this.renderWorldMap();
+    }
+
+    _renderDestinations() {
+        const list = document.getElementById('destinations');
+        const places = this._places();
+        if (JSON.stringify(this.places) !== JSON.stringify(places)) {
+            this.places = places;
+            list.replaceChildren();
+            for (const p of places) {
+                const b = document.createElement('button');
+                b.className = 'destination';
+                b.style.setProperty('--marker', p.color);
+                b.textContent = p.label;
+                b.onclick = () => this._pinAt(p.x, p.y);
+                list.appendChild(b);
+            }
+        }
+        const { pin, destination, chartPath, color } = this.nav;
+        const route = document.getElementById('route-info');
+        route.style.color = color;
+        route.replaceChildren();
+        const label = document.createElement('strong');
+        label.textContent = destination?.label || 'FREE ROAM';
+        const detail = document.createElement('small');
+        detail.textContent = destination ? (pin ? 'Waypoint' : 'Quest') + '  /  ' + chartPath.length + ' map steps' : 'Choose a destination';
+        route.append(label, detail);
+        document.getElementById('clear-pin').disabled = !pin;
+        for (const btn of list.children) {
+            btn.classList.toggle('selected', btn.textContent === pin?.label);
+        }
+    }
+
+    renderWorldMap() {
+        this.nav.update();
+        this._renderDestinations();
+        const map = this.maps.world;
+        const s = this.scale;
+        const cw = map.width * s, ch = map.height * s;
+        this.worldCanvas.width = cw;
+        this.worldCanvas.height = ch;
+        const ctx = this.worldCtx;
+        ctx.drawImage(this.baseWorldCanvas, 0, 0);
+        const chunksX = Math.ceil(map.width / 10), chunksY = Math.ceil(map.height / 10);
+        let explored = 0;
+        for (let cy = 0; cy < chunksY; cy++) for (let cx = 0; cx < chunksX; cx++) {
+            if (this.state.exploredChunks[cx + ',' + cy]) explored++;
+            else {
+                ctx.fillStyle = '#051126ba';
+                ctx.fillRect(cx * 10 * s, cy * 10 * s, 10 * s, 10 * s);
+            }
+        }
+        const pct = Math.round(explored * 100 / (chunksX * chunksY));
+        document.getElementById('survey-progress').textContent = pct + '% SURVEYED';
+        ctx.fillStyle = '#a4eaff1a';
+        for (let x = 0; x < cw; x += s * 10) ctx.fillRect(x, 0, 1, ch);
+        for (let y = 0; y < ch; y += s * 10) ctx.fillRect(0, y, cw, 1);
+        ctx.font = '700 18px Chakra, monospace';
+        ctx.fillStyle = '#baecff75';
+        ctx.textAlign = 'center';
+        ctx.fillText('WESTERN DUST', 26 * s, 85 * s);
+        ctx.fillText('ANOMALY BELT', 224 * s, 49 * s);
+        ctx.fillText('SOUTHERN SWAMP', 112 * s, 172 * s);
+        ctx.fillText('GREAT RIVER', 132 * s, 10 * s);
+
+        const { chartOrigin: player, chartPath, destination, color } = this.nav;
+        this._drawRoute(ctx, chartPath, player, s, 0, 0);
+        const occupied = [];
+        ctx.font = '700 16px Chakra, monospace';
+        for (const p of this.places) {
+            const x = p.x * s, y = p.y * s;
+            ctx.fillStyle = '#050c19';
+            ctx.fillRect(x - 6, y - 6, 12, 12);
+            ctx.fillStyle = p.color;
+            ctx.fillRect(x - 4, y - 4, 8, 8);
+            const w = ctx.measureText(p.label).width + 12;
+            const tx = Math.max(w / 2, Math.min(cw - w / 2, x));
+            const ty = [y - 23, y + 23].find(b => !occupied.some(r => Math.abs(tx - r.x) < (w + r.w) / 2 && Math.abs(b - r.y) < 25));
+            if (ty === undefined) continue;
+            occupied.push({ x: tx, y: ty, w });
+            ctx.fillStyle = '#030b18e6';
+            ctx.fillRect(tx - w / 2, ty - 11, w, 22);
+            ctx.fillStyle = p.color;
+            ctx.fillText(p.label, tx, ty + 6);
+        }
+        if (destination && this.state.settings.showWaypoints) {
+            ctx.save();
+            ctx.translate(destination.x * s, destination.y * s);
+            ctx.rotate(Math.PI / 4);
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = color;
+            ctx.strokeRect(-10, -10, 20, 20);
+            ctx.restore();
+        }
+        ctx.beginPath();
+        ctx.arc(player.x * s, player.y * s, 7, 0, 2 * Math.PI);
+        ctx.fillStyle = '#02d7b8';
+        ctx.fill();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
     }
 }

@@ -7,12 +7,15 @@ import { AssetLoader } from './core/AssetLoader.js';
 import { AudioEngine } from './core/AudioEngine.js';
 import { GameState } from './core/GameState.js';
 import { InputManager } from './core/InputManager.js';
+import { Navigation } from './world/Navigation.js';
 import { generateAllMaps } from './world/WorldGenerator.js';
 import { SETTLEMENTS, getWorldBiome } from './world/WorldBlueprint.js';
 import { validateWorld } from './world/MapValidator.js';
+import { TitleScene } from './render/TitleScene.js';
 import { Renderer } from './render/Renderer.js';
 import { ParticleSystem } from './render/ParticleSystem.js';
 import { EntitySystem, moveWithCollision, findSafeLanding } from './gameplay/EntitySystem.js';
+import { Scanner } from './gameplay/Scanner.js';
 import { CombatSystem } from './gameplay/CombatSystem.js';
 import { getWorldObjectDialogue, checkVaultAccess, SHARD_VISIONS } from './lore/LoreData.js';
 import { MapOverlay } from './ui/MapOverlay.js';
@@ -22,7 +25,7 @@ import { UIManager } from './ui/UIManager.js';
 class EventHorizonApp {
     constructor() {
         this.canvas = document.getElementById('game-canvas');
-        this.titleFxCanvas = document.getElementById('title-fx-canvas');
+        this.titleScene = new TitleScene(document.getElementById('title-fx-canvas'));
         this.assets = new AssetLoader();
         this.state = new GameState();
         this.audio = new AudioEngine();
@@ -32,7 +35,8 @@ class EventHorizonApp {
         this.particles = new ParticleSystem();
         this.renderer = new Renderer(this.canvas, this.assets);
         this.input = new InputManager(this.canvas, this.state);
-        this.mapOverlay = new MapOverlay(this.maps, this.state);
+        this.mapOverlay = new MapOverlay(this.maps, this.state, this.audio);
+        this.scanner = new Scanner(this.state);
         this.combat = new CombatSystem(this.state, this.audio, this.particles, this.renderer);
 
         this.entities = new EntitySystem(this.maps, this.state, this.audio, this.particles, {
@@ -48,7 +52,7 @@ class EventHorizonApp {
                 this.audio.applySettings(settings);
                 this.renderer.resize(settings.pixelZoom);
             },
-            onRenderWorldMap: () => this.mapOverlay.renderWorldMap(this.entities),
+            onRenderWorldMap: () => this.mapOverlay.renderWorldMap(),
         });
 
         this.portalCooldown = 0;
@@ -63,15 +67,6 @@ class EventHorizonApp {
         this._fpsAccum = 0;
         this._fpsFrames = 0;
         this._lastWallTs = performance.now();
-        this._titleSparks = Array.from({ length: 28 }, () => ({
-            x: 0.72 + Math.random() * 0.25,
-            y: 0.65 + Math.random() * 0.3,
-            vy: 0.03 + Math.random() * 0.05,
-            vx: (Math.random() - 0.5) * 0.015,
-            a: Math.random(),
-            s: 2 + Math.floor(Math.random() * 2),
-        }));
-
         this._bindEvents();
         this._exposeStateContract();
         this.boot();
@@ -178,7 +173,7 @@ class EventHorizonApp {
         this.input.onAction('confirm', () => {
             if (this.ui.dialogue) this.ui.advanceDialogue();
         });
-        for (let i = 1; i <= 8; i++) {
+        for (let i = 1; i <= 10; i++) {
             this.input.onAction(`choice_${i}`, () => {
                 if (this.ui.dialogue) this.ui.selectDialogueChoice(i - 1);
             });
@@ -196,6 +191,11 @@ class EventHorizonApp {
         this.input.onAction('dash', () => {
             if (this.ui.isBlockingGameplay()) return;
             this.combat.tryDash(this.input.getMoveVector());
+        });
+        this.input.onAction('scan', () => this.scan());
+        document.getElementById('hud-btn-scan').addEventListener('click', e => {
+            e.currentTarget.blur();
+            this.scan();
         });
         this.input.onAction('gadget', () => {
             if (this.ui.isBlockingGameplay()) return;
@@ -227,14 +227,29 @@ class EventHorizonApp {
         });
     }
 
+    scan() {
+        if (this.ui.isBlockingGameplay() || !this.scanner.scan(this.currentMap())) return;
+        this.audio.play(this.scanner.pulse.signal ? 'signal' : 'scan');
+        if (!this.currentMap().isInterior) {
+            const { x, y } = this.state.player;
+            this.mapOverlay.exploreAround(x, y, this.scanner.range >= 14 ? 4 : 3);
+        }
+    }
+
     startGame(loadSave = false) {
+        if (loadSave && !this.state.load(this.maps)) {
+            this.ui.showToast('SAVE UNREADABLE', 'Could not resume. Your previous save was kept.', '#f5b942');
+            return;
+        }
         // Fresh world maps so looted/cleared tiles always match save cleanly
         this.maps = generateAllMaps();
+        this.portalCooldown = this.stepDistance = this.bladeRunnerTimer = 0;
+        this.lastSettlementId = this.nearestInteract = this._zoneCandidate = null;
         this.particles.reset();
         this.combat.reset();
+        this.scanner.reset();
 
-        const loaded = loadSave && this.state.load();
-        if (loaded) {
+        if (loadSave) {
             // Sync already-collected pickups & looted crates/drones on map tiles
             this._syncMapPropsWithSave();
         } else {
@@ -249,7 +264,12 @@ class EventHorizonApp {
         this.state.player.x = safe.x;
         this.state.player.y = safe.y;
 
+        this.pda.activeTab = 'items';
+        this.pda.selectedEchoIdx = null;
+        this.pda.selectedItem = null;
         this.mapOverlay.maps = this.maps;
+        this._refreshNavigation();
+        this.renderer.scanner = this.scanner;
         this.mapOverlay._buildBaseWorldMap();
         this.entities.maps = this.maps;
         this.entities.rebuildRegistry();
@@ -263,13 +283,12 @@ class EventHorizonApp {
         this.ui.enterWorldUI();
         this.audio.setZone(this._getAudioZone(), this.particles.weather);
         this.ui.updateHUD(this.currentMap(), this.fps, this._getLocationLabel());
+    }
 
-        if (loadSave && !loaded) {
-            this.ui.showToast('SAVE UNREADABLE', 'Starting a fresh journey instead.', '#f5b942');
-        }
-        if (!loaded) {
-            this.ui.showToast('HABITATION POD 04', 'Check your terminal [E], then exit south into the Compound.', '#2ef2d6');
-        }
+    _refreshNavigation() {
+        this.navigation = new Navigation(this.maps, this.state);
+        this.mapOverlay.nav = this.navigation;
+        this.renderer.nav = this.navigation;
     }
 
     _syncMapPropsWithSave() {
@@ -308,6 +327,7 @@ class EventHorizonApp {
         this.state.player.y = spot.y;
         this.portalCooldown = 0.55;
         this.combat.reset();
+        this.scanner.reset();
         this.particles.reset();
         this.entities.loadMap(toMapId);
         this.renderer.invalidateMapCache();
@@ -384,6 +404,7 @@ class EventHorizonApp {
             // Secret Wall in Compound!
             if (prop === PROP.SECRET_WALL) {
                 map.props[ty][tx] = PROP.NONE;
+                this._refreshNavigation();
                 this.state.markNodeLooted(map.id, tx, ty);
                 this.audio.play('secret_wall');
                 this.particles.burst(tx + 0.5, ty + 0.5, 14, '#94a3b8', 2.5, 2.5, 0.4, false);
@@ -512,6 +533,7 @@ class EventHorizonApp {
                 [PROP.DESERT_LOG]: 'desertLog',
                 [PROP.INTEL_PAD]: 'intelPad',
             };
+            if (prop === PROP.TERMINAL_HAB && map.id === 'hab') this.state.setFlag('hab_read', true);
             const dlg = getWorldObjectDialogue(propKeyMap[prop], map.id, tx, ty, this.state, this.audio);
             if (dlg) {
                 if (dlg.openedCrate) map.props[ty][tx] = PROP.CRATE_OPEN;
@@ -712,30 +734,6 @@ class EventHorizonApp {
         }
     }
 
-    _renderTitleAtmosphere(wallDt) {
-        const c = this.titleFxCanvas;
-        if (!c) return;
-        const w = window.innerWidth;
-        const h = window.innerHeight;
-        if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-        const ctx = c.getContext('2d');
-        ctx.clearRect(0, 0, w, h);
-        if (this.state.settings.reducedMotion) return;
-
-        // Subtle rising campfire sparks on right side over Nano Banana 3 title vista
-        for (const sp of this._titleSparks) {
-            sp.y -= sp.vy * wallDt;
-            sp.x += sp.vx * wallDt;
-            if (sp.y < 0.35) {
-                sp.y = 0.84 + Math.random() * 0.12;
-                sp.x = 0.78 + Math.random() * 0.18;
-            }
-            const alpha = Math.max(0, Math.min(0.85, (sp.y - 0.35) * 1.8));
-            ctx.fillStyle = sp.s > 2 ? `rgba(255, 195, 75, ${alpha.toFixed(2)})` : `rgba(46, 242, 214, ${(alpha * 0.65).toFixed(2)})`;
-            ctx.fillRect(Math.round(sp.x * w), Math.round(sp.y * h), sp.s, sp.s);
-        }
-    }
-
     _loop(nowTs) {
         // Schedule the next frame first: an exception in one frame must never stop the game.
         requestAnimationFrame((t) => this._loop(t));
@@ -765,7 +763,8 @@ class EventHorizonApp {
         this.ui.updateDialogueWallClock(wallDt);
 
         if (!this.ui.inWorld) {
-            this._renderTitleAtmosphere(wallDt);
+            this.titleScene.render(nowTs, this.state.settings);
+            this.ui.updateSoundtrack();
             this.input.endFrame();
             return;
         }
@@ -781,13 +780,14 @@ class EventHorizonApp {
         }
 
         if (!blocking) {
+            this.scanner.update(simDt);
             // Player movement (8-directional normalized)
             const pl = this.state.player;
             const mv = this.input.getMoveVector();
             if (this.combat.dashTimer <= 0 && (mv.x !== 0 || mv.y !== 0)) {
                 // Bog ground drags at careless boots until the Swamp Hermit teaches the safe paths
                 const onBog = map.ground[Math.floor(pl.y)]?.[Math.floor(pl.x)] === GROUND.SWAMP && !this.state.getFlag('swamp_guide');
-                const spd = 5.3 * this.state.getMoveSpeedModifier() * (onBog ? 0.72 : 1) * simDt;
+                const spd = 5.3 * this.scanner.stride * this.state.getMoveSpeedModifier() * (onBog ? 0.72 : 1) * simDt;
                 const oldX = pl.x, oldY = pl.y;
                 moveWithCollision(map, pl, mv.x * spd, mv.y * spd, 0.25, true);
                 this.entities.resolvePlayerNPCSeparation(map, pl);
@@ -820,6 +820,8 @@ class EventHorizonApp {
 
         // Camera & particles stay alive smoothly
         const activeMap = this.currentMap();
+        this.navigation.update();
+        this.ui.updateScanner(this.scanner, this.input.device);
         this.renderer.updateCamera(this.state.player.x, this.state.player.y, wallDt, activeMap);
         const viewTilesW = this.renderer.viewW / this.renderer.tileScreenPx;
         const viewTilesH = this.renderer.viewH / this.renderer.tileScreenPx;
@@ -854,6 +856,14 @@ class EventHorizonApp {
                 scrap: this.state.scrap,
                 shards: this.state.getShardCount(),
                 echoes: this.state.collectibles.echoes.length,
+                signals: [...this.state.collectibles.signals],
+                scan: { radius: this.scanner.range, cooldown: this.scanner.cooldown, stride: this.scanner.stride },
+                quest: this.state.getTrackedQuest()?.id,
+                xp: this.state.leveling.xp,
+                navigation: this.navigation && {
+                    pin: this.navigation.pin, local: this.navigation.local, next: this.navigation.path[0],
+                    steps: this.navigation.chartPath.length,
+                },
                 activeNPCs: this.entities.activeNPCs.length,
                 loadedAssets: this.assets.images.size,
                 totalAssets: this.assets.totalCount,
